@@ -1199,12 +1199,25 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
   );
 }
 
-function loadState() {
-  try {
-    const raw = localStorage.getItem("patrimoine-v1");
-    if (!raw) return null;
-    return JSON.parse(raw) as { cagnottes: Cagnotte[]; years: number; nextId: number; dark: boolean; fireTarget?: number; fireRate?: number };
-  } catch { return null; }
+interface SavedState {
+  cagnottes: Cagnotte[]; years: number; nextId: number; dark: boolean;
+  fireTarget: number; fireRate: number; enableInterest: boolean; enableSavings: boolean;
+}
+
+const DEFAULT_STATE: SavedState = {
+  cagnottes: DEFAULT_CAGNOTTES, years: 20, nextId: 10, dark: false,
+  fireTarget: 3000, fireRate: 4, enableInterest: true, enableSavings: true,
+};
+
+// Empreinte de ce que l'utilisateur a saisi. Les cours crypto n'en font pas partie : leur actualisation
+// automatique ne doit pas déclencher d'enregistrement.
+function saveKey(s: SavedState): string {
+  return JSON.stringify([
+    s.cagnottes.map((c) => c.type === "crypto" && c.holdings?.length
+      ? { ...c, montant: 0, holdings: c.holdings.map(({ id, quantity }) => ({ id, quantity })) }
+      : c),
+    s.years, s.nextId, s.dark, s.fireTarget, s.fireRate, s.enableInterest, s.enableSavings,
+  ]);
 }
 
 export default function Dashboard() {
@@ -1225,36 +1238,83 @@ export default function Dashboard() {
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
-  // Load from Supabase on mount
-  useEffect(() => {
-    async function load() {
-      try {
-        const res = await fetch("/api/data");
-        const { data } = await res.json();
-        if (data) {
-          if (data.cagnottes) setCagnottes(data.cagnottes);
-          if (data.years) setYears(data.years);
-          if (data.nextId) setNextId(data.nextId);
-          if (typeof data.dark === "boolean") setDark(data.dark);
-          if (data.fireTarget) setFireTarget(data.fireTarget);
-          if (data.fireRate) setFireRate(data.fireRate);
-          if (typeof data.enableInterest === "boolean") setEnableInterest(data.enableInterest);
-          if (typeof data.enableSavings === "boolean") setEnableSavings(data.enableSavings);
-        }
-      } catch {}
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const current: SavedState = { cagnottes, years, nextId, dark, fireTarget, fireRate, enableInterest, enableSavings };
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const savedKeyRef = useRef(saveKey(DEFAULT_STATE)); // dernier état connu de la base
+  const versionRef = useRef<string | null>(null);     // updated_at correspondant
+  const savingRef = useRef(false);
+
+  // Charge la base. Sauf si `force`, ne remplace jamais une modification pas encore enregistrée.
+  async function load(force = false): Promise<boolean> {
+    try {
+      const res = await fetch("/api/data", { cache: "no-store" });
+      if (!res.ok) throw new Error(String(res.status));
+      const { data, updatedAt } = await res.json();
+      if (!force && (savingRef.current || saveKey(currentRef.current) !== savedKeyRef.current)) return true;
+      const next: SavedState = { ...DEFAULT_STATE, ...(data ?? {}) };
+      versionRef.current = updatedAt;
+      savedKeyRef.current = saveKey(next);
+      currentRef.current = next;
+      setCagnottes(next.cagnottes);
+      setYears(next.years);
+      setNextId(next.nextId);
+      setDark(next.dark);
+      setFireTarget(next.fireTarget);
+      setFireRate(next.fireRate);
+      setEnableInterest(next.enableInterest);
+      setEnableSavings(next.enableSavings);
       setLoaded(true);
+      return true;
+    } catch {
+      return false;
     }
-    load();
+  }
+
+  // Enregistre un état à la fois ; les modifications faites entre-temps partent à la suite.
+  async function save() {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      while (saveKey(currentRef.current) !== savedKeyRef.current) {
+        const snapshot = currentRef.current;
+        const res = await fetch("/api/data", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ data: snapshot, baseUpdatedAt: versionRef.current }),
+        });
+        if (res.status === 409) {
+          const ok = await load(true);
+          setSyncMessage(ok
+            ? "Tes données avaient changé sur une autre page. La version la plus récente est affichée : refais ta dernière modification."
+            : "Tes données ont changé sur une autre page. Recharge celle-ci.");
+          return;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        versionRef.current = (await res.json()).updatedAt;
+        savedKeyRef.current = saveKey(snapshot);
+        setSyncMessage(null);
+      }
+    } catch {
+      setSyncMessage("La dernière modification n'a pas pu être enregistrée. Vérifie ta connexion.");
+    } finally {
+      savingRef.current = false;
+    }
+  }
+
+  // Chargement initial, puis à chaque retour sur la page
+  useEffect(() => {
+    load().then((ok) => { if (!ok) setSyncMessage("Impossible de charger tes données. Recharge la page."); });
+    const onVisible = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist to Supabase on every change
   useEffect(() => {
-    if (!loaded) return;
-    fetch("/api/data", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cagnottes, years, nextId, dark, fireTarget, fireRate, enableInterest, enableSavings }),
-    }).catch(() => {});
+    if (loaded) save();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cagnottes, years, nextId, dark, fireTarget, fireRate, enableInterest, enableSavings, loaded]);
 
   useEffect(() => {
@@ -1403,6 +1463,10 @@ export default function Dashboard() {
             <LogoutButton />
           </div>
         </div>
+
+        {syncMessage && (
+          <p role="status" className="rounded-lg border border-orange-500 bg-card px-4 py-3 text-sm">{syncMessage}</p>
+        )}
 
         {/* Main layout */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">

@@ -1577,7 +1577,7 @@ export default function Dashboard() {
             <section aria-labelledby="titre-etapes">
               <h2 id="titre-etapes" className="text-lg font-semibold tracking-tight">Les prochaines étapes</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Montants nets en {constants ? "euros d'aujourd'hui" : "euros de chaque année"}. Choisis une ligne pour la voir sur le graphique.
+                Montants nets, {constants ? "inflation comprise" : "sans l'inflation"}. Choisis une ligne pour la voir sur le graphique.
               </p>
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full text-right text-sm sm:text-base">

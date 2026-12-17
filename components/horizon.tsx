@@ -66,6 +66,7 @@ export function Horizon({
 }) {
   const fin = points[points.length - 1];
   const anneeFin = anneeDepart + years;
+  const duree = `${years} an${years > 1 ? "s" : ""}`;
   const pasAnnees = Math.max(1, Math.ceil(years / 6));
   const ticks = Array.from({ length: Math.floor(years / pasAnnees) + 1 }, (_, i) => i * pasAnnees * 12);
   const data = points.map((p) => ({ ...p, fourchette: [p.prudent, p.optimiste] }));
@@ -86,7 +87,7 @@ export function Horizon({
         </div>
         <div className="sm:text-right" aria-live="polite">
           <p className="text-base font-medium text-horizon-soft">
-            Dans {years} an{years > 1 ? "s" : ""}, en {anneeFin}
+            Dans {duree}, en {anneeFin}
           </p>
           <p className="chiffre mt-2">{fmtArrondi(fin.probable)}</p>
           <p className="mt-3 text-sm text-horizon-soft">
@@ -146,17 +147,7 @@ export function Horizon({
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-4 text-sm">
-          <div className="flex whitespace-nowrap rounded-full bg-white/10 p-1" role="group" aria-label="Unité des montants futurs">
-            {([[true, "Euros d'aujourd'hui"], [false, `Euros de ${anneeFin}`]] as const).map(([v, nom]) => (
-              <button
-                key={nom} type="button" aria-pressed={constants === v} onClick={() => onConstants(v)}
-                className={`rounded-full px-3 py-1.5 font-medium sm:px-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${constants === v ? "bg-white text-[#0C3247]" : "text-horizon-soft hover:text-white"}`}
-              >
-                {nom}
-              </button>
-            ))}
-          </div>
-          {([["Intérêts composés", interets, onInterets], ["Épargne mensuelle", versements, onVersements]] as const).map(([nom, v, on]) => (
+          {([["Tenir compte de l'inflation", constants, onConstants], ["Intérêts composés", interets, onInterets], ["Épargne mensuelle", versements, onVersements]] as const).map(([nom, v, on]) => (
             <div key={nom} className="flex items-center gap-2.5">
               <Switch
                 checked={v} onChange={on} aria-label={nom}
@@ -168,9 +159,10 @@ export function Horizon({
         </div>
         <p className="mt-4 max-w-[70ch] text-sm text-horizon-soft">
           {constants
-            ? "Les montants futurs tiennent compte d'une inflation de 2 % par an : ils se comparent à ce que tu peux acheter aujourd'hui."
-            : "Les montants futurs ne tiennent pas compte de l'inflation."}{" "}
-          Impôts et frais de vente non déduits.
+            ? `Dans ${duree}, tout coûtera plus cher. Le montant affiché correspond à ce que tu pourrais acheter avec aujourd'hui (inflation de 2 % par an).`
+            : `C'est la somme que tu verrais sur tes comptes dans ${duree}. Elle paraît plus grosse, mais elle achètera moins qu'aujourd'hui.`}
+          <br />
+          Les impôts et les frais de vente ne sont pas encore retirés.
         </p>
       </div>
     </section>

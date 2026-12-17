@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from "recharts";
 import { PlusCircle, Trash2, Sun, Moon, ChevronDown, RefreshCw, GripVertical, Flame, Target, LogOut } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { type BienImmo, capitalEmprunte, computeMensualite, currentYM, empruntAuto, estImmoComplet, projectImmobilier, resumeImmo } from "@/lib/immobilier";
 import * as SliderPrimitive from "@radix-ui/react-slider";
 
 interface CryptoHolding {
@@ -33,7 +34,7 @@ interface Apport {
   label?: string;
 }
 
-interface Cagnotte {
+interface Cagnotte extends BienImmo {
   id: number;
   name: string;
   montant: number;
@@ -41,12 +42,6 @@ interface Cagnotte {
   taux: number;
   visible?: boolean;
   type?: "epargne" | "immobilier" | "crypto";
-  prixBien?: number;
-  tauxPret?: number;
-  dureePret?: number;
-  dateAchat?: string; // "YYYY-MM", date réelle d'achat du bien
-  pauseDebut?: string; // "YYYY-MM", début d'une pause de remboursement
-  pauseFin?: string;   // "YYYY-MM", reprise des mensualités
   holdings?: CryptoHolding[];
   mensuelSchedule?: MensuelSchedule[];
   apports?: Apport[];
@@ -75,9 +70,10 @@ const TAUX_PRESETS = {
     { label: "Optimiste", value: 12 },
   ],
   immobilier: [
-    { label: "Pessimiste", value: 1 },
-    { label: "Modéré", value: 3 },
-    { label: "Optimiste", value: 5 },
+    { label: "Baisse", value: -1 },
+    { label: "Stable", value: 0 },
+    { label: "Modéré", value: 1 },
+    { label: "Optimiste", value: 3 },
   ],
   crypto: [
     { label: "Pessimiste", value: 20 },
@@ -115,13 +111,6 @@ const DEFAULT_CAGNOTTES: Cagnotte[] = [
   { id: 1, name: "Bourse", montant: 10000, mensuel: 300, taux: 7 },
   { id: 2, name: "Livret A", montant: 5000, mensuel: 100, taux: 3 },
 ];
-
-function computeMensualite(capital: number, tauxAnnuel: number, dureeAns: number): number {
-  const r = tauxAnnuel / 100 / 12;
-  const n = dureeAns * 12;
-  if (r === 0) return capital / n;
-  return capital * (r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
-}
 
 function projectMonthly(montant: number, mensuel: number, tauxAnnuel: number, years: number): number[] {
   const pts: number[] = [montant];
@@ -176,86 +165,6 @@ function projectMonthlyWithSchedule(
   return pts;
 }
 
-// Nombre de mois écoulés depuis une date "YYYY-MM" (0 si pas de date ou date future)
-function monthsSince(dateStr?: string): number {
-  if (!dateStr) return 0;
-  const [y, mo] = dateStr.split("-").map(Number);
-  const now = new Date();
-  const elapsed = (now.getFullYear() - y) * 12 + (now.getMonth() - (mo - 1));
-  return Math.max(0, elapsed);
-}
-
-function currentYM(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-// Nombre de mois entre deux dates "YYYY-MM" (peut être négatif)
-function monthsBetween(fromDateStr: string, toDateStr: string): number {
-  const [fy, fm] = fromDateStr.split("-").map(Number);
-  const [ty, tm] = toDateStr.split("-").map(Number);
-  return (ty - fy) * 12 + (tm - fm);
-}
-
-// Bornes de la pause de prêt en mois depuis l'achat (null si pas de pause définie)
-function immoPauseMonths(c: { dateAchat?: string; pauseDebut?: string; pauseFin?: string }): [number | null, number | null] {
-  if (!c.pauseDebut || !c.pauseFin) return [null, null];
-  const dateAchatEff = c.dateAchat ?? currentYM();
-  return [monthsBetween(dateAchatEff, c.pauseDebut), monthsBetween(dateAchatEff, c.pauseFin)];
-}
-
-// Capital restant dû mois par mois. Pendant une pause [pauseStartMonth, pauseEndMonth[, aucune mensualité
-// n'est payée : les intérêts s'accumulent sur le capital restant. À la reprise, la mensualité est recalculée
-// pour amortir le nouveau solde sur la durée restante d'origine (le prêt est donc rallongé exactement de la
-// durée de la pause, avec une mensualité légèrement plus élevée) — ce qui correspond à la pratique bancaire
-// courante des pauses/modulations d'échéances.
-function capitalRestantSchedule(capitalEmprunte: number, tauxPret: number, dureePretMois: number, pauseStartMonth: number | null, pauseEndMonth: number | null, maxMonth: number): number[] {
-  const r = tauxPret / 100 / 12;
-  let mensualite = computeMensualite(capitalEmprunte, tauxPret, dureePretMois / 12);
-  const hasPause = pauseStartMonth !== null && pauseEndMonth !== null && pauseEndMonth > pauseStartMonth;
-  const balances: number[] = [capitalEmprunte];
-  let balance = capitalEmprunte;
-  let recalculated = false;
-  for (let m = 1; m <= maxMonth; m++) {
-    if (balance > 0) {
-      const interest = balance * r;
-      const inPause = hasPause && m >= pauseStartMonth! && m < pauseEndMonth!;
-      if (inPause) {
-        balance = balance + interest;
-      } else {
-        if (hasPause && !recalculated && m >= pauseEndMonth!) {
-          const remainingMonths = dureePretMois - pauseStartMonth!;
-          mensualite = computeMensualite(balance, tauxPret, remainingMonths / 12);
-          recalculated = true;
-        }
-        balance = balance + interest - mensualite;
-      }
-      if (balance < 0) balance = 0;
-    }
-    balances.push(balance);
-  }
-  return balances;
-}
-
-// monthsElapsed: mois déjà écoulés depuis l'achat réel (dateAchat), pour partir de la bonne équité "aujourd'hui"
-function projectImmobilier(
-  apport: number, prixBien: number, tauxPret: number, tauxAppre: number, dureePret: number, years: number,
-  monthsElapsed: number = 0,
-  pauseStartMonth: number | null = null,
-  pauseEndMonth: number | null = null
-): number[] {
-  const capital = prixBien - apport;
-  const maxMonth = monthsElapsed + years * 12;
-  const balances = capitalRestantSchedule(capital, tauxPret, dureePret * 12, pauseStartMonth, pauseEndMonth, maxMonth);
-  const ra = tauxAppre / 100 / 12;
-  const pts: number[] = [];
-  for (let m = monthsElapsed; m <= maxMonth; m++) {
-    const valeurBien = prixBien * Math.pow(1 + ra, m);
-    pts.push(Math.max(0, valeurBien - balances[m]));
-  }
-  return pts;
-}
-
 function projectCagnotte(
   c: Cagnotte,
   years: number,
@@ -265,10 +174,7 @@ function projectCagnotte(
   const mensuel = opts?.noSavings ? 0 : c.mensuel;
   const schedule = opts?.noSavings ? [] : (c.mensuelSchedule ?? []);
   const apports = c.apports ?? [];
-  if (c.type === "immobilier" && c.prixBien !== undefined && c.tauxPret !== undefined && c.dureePret !== undefined) {
-    const [pauseStart, pauseEnd] = immoPauseMonths(c);
-    return projectImmobilier(c.montant, c.prixBien, c.tauxPret, taux, c.dureePret, years, monthsSince(c.dateAchat), pauseStart, pauseEnd);
-  }
+  if (estImmoComplet(c)) return projectImmobilier(c, years, taux);
   if (schedule.length || apports.length) {
     return projectMonthlyWithSchedule(c.montant, mensuel, schedule, taux, years, apports);
   }
@@ -277,21 +183,18 @@ function projectCagnotte(
 
 // Valeur nette "aujourd'hui" d'une cagnotte (équité réelle pour l'immobilier, montant saisi sinon)
 function getCurrentValeur(c: Cagnotte): number {
-  if (c.type === "immobilier" && c.prixBien !== undefined && c.tauxPret !== undefined && c.dureePret !== undefined) {
-    const [pauseStart, pauseEnd] = immoPauseMonths(c);
-    return projectImmobilier(c.montant, c.prixBien, c.tauxPret, c.taux, c.dureePret, 0, monthsSince(c.dateAchat), pauseStart, pauseEnd)[0];
-  }
+  if (estImmoComplet(c)) return projectImmobilier(c, 0)[0];
   return c.montant;
 }
 
 function fmt(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2).replace(".", ",") + " M€";
+  if (Math.abs(n) >= 1_000_000) return (n / 1_000_000).toFixed(2).replace(".", ",") + " M€";
   return Math.round(n).toLocaleString("fr-FR") + " €";
 }
 
 function fmtShort(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M€";
-  if (n >= 1_000) return (n / 1_000).toFixed(0) + "k€";
+  if (Math.abs(n) >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M€";
+  if (Math.abs(n) >= 1_000) return (n / 1_000).toFixed(0) + "k€";
   return Math.round(n) + "€";
 }
 
@@ -359,7 +262,7 @@ function TauxField({
         ))}
       </div>
       <div className="relative">
-        <NumberInput value={value} onChange={onChange} step={step} className="pr-8" />
+        <NumberInput value={value} onChange={onChange} step={step} placeholder="0" className="pr-8" />
         <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">%</span>
       </div>
     </div>
@@ -789,9 +692,167 @@ function CryptoForm({
   );
 }
 
+// Champ numérique facultatif : vide = non renseigné (différent de 0)
+function OptionalNumberInput({ value, onChange, ...props }: {
+  value?: number;
+  onChange: (v: number | undefined) => void;
+  [k: string]: any;
+}) {
+  const [local, setLocal] = useState(value === undefined ? "" : String(value));
+  return (
+    <Input
+      {...props}
+      type="number"
+      value={local}
+      onChange={(e) => {
+        setLocal(e.target.value);
+        const n = parseFloat(e.target.value);
+        onChange(isNaN(n) ? undefined : n);
+      }}
+    />
+  );
+}
+
+function ymLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  return `${MONTHS_FR[m - 1]} ${y}`;
+}
+
+function ResumeLigne({ label, value, strong, negative }: { label: string; value: string; strong?: boolean; negative?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <span className={`text-xs ${strong ? "font-medium text-foreground" : "text-muted-foreground"}`}>{label}</span>
+      <span className={`text-sm text-right tabular-nums ${strong ? "font-bold" : "font-medium"} ${negative ? "text-red-500" : ""}`}>{value}</span>
+    </div>
+  );
+}
+
+function ImmoForm({ bien, onChange }: { bien: BienImmo; onChange: (patch: Partial<BienImmo>) => void }) {
+  const r = resumeImmo(bien);
+  const section = "text-sm font-semibold";
+  const aide = "text-xs text-muted-foreground";
+  return (
+    <>
+      <div className="space-y-3 border-t pt-4">
+        <p className={section}>Achat</p>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-date">Date d'achat</Label>
+            <Input id="immo-date" type="month" value={bien.dateAchat ?? currentYM()} max={currentYM()} onChange={(e) => onChange({ dateAchat: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-prix">Prix hors frais (€)</Label>
+            <NumberInput id="immo-prix" value={bien.prixBien ?? 0} min={0} onChange={(v) => onChange({ prixBien: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-frais">Frais d'achat (€)</Label>
+            <OptionalNumberInput id="immo-frais" value={bien.fraisAchat} min={0} placeholder="0" onChange={(v) => onChange({ fraisAchat: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-apport">Apport (€)</Label>
+            <NumberInput id="immo-apport" value={bien.montant} placeholder="0" onChange={(v) => onChange({ montant: v })} />
+          </div>
+        </div>
+        <p className={aide}>Frais : notaire, agence, courtier, garantie. Ils ne font pas partie de la valeur du bien.</p>
+      </div>
+
+      <div className="space-y-3 border-t pt-4">
+        <p className={section}>Prêt</p>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-emprunt">Montant emprunté (€)</Label>
+            <OptionalNumberInput id="immo-emprunt" value={bien.montantEmprunte} min={0} placeholder={`Auto : ${Math.round(empruntAuto(bien)).toLocaleString("fr-FR")}`} onChange={(v) => onChange({ montantEmprunte: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-duree">Durée (ans)</Label>
+            <NumberInput id="immo-duree" value={bien.dureePret ?? 20} min={1} max={30} onChange={(v) => onChange({ dureePret: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-taux">Taux hors assurance (%)</Label>
+            <NumberInput id="immo-taux" value={bien.tauxPret ?? 0} min={0} step={0.01} placeholder="0" onChange={(v) => onChange({ tauxPret: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-assurance">Assurance (€/mois)</Label>
+            <OptionalNumberInput id="immo-assurance" value={bien.assuranceMensuelle} min={0} step={0.01} placeholder="0" onChange={(v) => onChange({ assuranceMensuelle: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-pause-debut">Début de pause</Label>
+            <Input id="immo-pause-debut" type="month" value={bien.pauseDebut ?? ""} onChange={(e) => onChange({ pauseDebut: e.target.value || undefined })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-pause-fin">Reprise</Label>
+            <Input id="immo-pause-fin" type="month" value={bien.pauseFin ?? ""} onChange={(e) => onChange({ pauseFin: e.target.value || undefined })} />
+          </div>
+        </div>
+        <p className={aide}>Pause facultative : les intérêts s'ajoutent au capital, la fin du prêt recule et la mensualité est recalculée à la reprise.</p>
+      </div>
+
+      <div className="space-y-3 border-t pt-4">
+        <p className={section}>Chiffres réels (facultatif)</p>
+        <p className={aide}>Ils remplacent les valeurs calculées à partir de leur date.</p>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-valeur">Estimation du bien (€)</Label>
+            <OptionalNumberInput id="immo-valeur" value={bien.valeurActuelle} min={0} placeholder="Calculée" onChange={(v) => onChange({ valeurActuelle: v, valeurDate: v === undefined ? undefined : bien.valeurDate ?? currentYM() })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-valeur-date">Estimé en</Label>
+            <Input id="immo-valeur-date" type="month" disabled={bien.valeurActuelle === undefined} min={bien.dateAchat} max={currentYM()} value={bien.valeurDate ?? ""} onChange={(e) => onChange({ valeurDate: e.target.value || undefined })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-crd">Capital restant dû (€)</Label>
+            <OptionalNumberInput id="immo-crd" value={bien.capitalRestant} min={0} placeholder="Calculé" onChange={(v) => onChange({ capitalRestant: v, capitalRestantDate: v === undefined ? undefined : bien.capitalRestantDate ?? currentYM() })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-crd-date">Relevé en</Label>
+            <Input id="immo-crd-date" type="month" disabled={bien.capitalRestant === undefined} min={bien.dateAchat} max={currentYM()} value={bien.capitalRestantDate ?? ""} onChange={(e) => onChange({ capitalRestantDate: e.target.value || undefined })} />
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-3 border-t pt-4">
+        <p className={section}>Location (facultatif)</p>
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-loyer">Loyer perçu (€/mois)</Label>
+            <OptionalNumberInput id="immo-loyer" value={bien.loyerMensuel} min={0} placeholder="0" onChange={(v) => onChange({ loyerMensuel: v })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="immo-charges">Charges (€/mois)</Label>
+            <OptionalNumberInput id="immo-charges" value={bien.chargesMensuelles} min={0} placeholder="0" onChange={(v) => onChange({ chargesMensuelles: v })} />
+          </div>
+        </div>
+        <p className={aide}>Charges : copropriété, taxe foncière, assurance, gestion, ramenées au mois.</p>
+      </div>
+
+      <div className="border-t pt-4">
+        <TauxField label="Évolution annuelle du prix" value={bien.taux} onChange={(v) => onChange({ taux: v })} presets={TAUX_PRESETS.immobilier} />
+      </div>
+
+      <div className="rounded-md bg-muted px-3 py-3 space-y-2">
+        <ResumeLigne label="Valeur du bien aujourd'hui" value={fmt(r.valeur)} />
+        <ResumeLigne label="Capital restant dû" value={fmt(-r.solde)} />
+        <Separator />
+        <ResumeLigne label="Valeur nette" value={fmt(r.valeurNette)} strong negative={r.valeurNette < 0} />
+        <Separator />
+        {r.solde > 0 && (
+          <ResumeLigne
+            label={r.reprise ? `Mensualité à la reprise (${ymLabel(r.reprise)})` : "Mensualité, assurance incluse"}
+            value={`${fmt(r.mensualite)}/mois`}
+          />
+        )}
+        {r.finPret && <ResumeLigne label="Fin du prêt" value={ymLabel(r.finPret)} />}
+        {r.tresorerie !== null && (
+          <ResumeLigne label={r.reprise ? "Trésorerie après la reprise, avant impôt" : "Trésorerie, avant impôt"} value={`${fmt(r.tresorerie)}/mois`} negative={r.tresorerie < 0} />
+        )}
+      </div>
+    </>
+  );
+}
+
 function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
   const [type, setType] = useState<"epargne" | "immobilier" | "crypto">("epargne");
-  const [draft, setDraft] = useState({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM(), pauseDebut: "", pauseFin: "" });
+  const [draft, setDraft] = useState<BienImmo & { name: string; mensuel: number }>({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM() });
   const [holdings, setHoldings] = useState<CryptoHolding[]>([]);
   const [schedules, setSchedules] = useState<MensuelSchedule[]>([]);
   const [apports, setApports] = useState<Apport[]>([]);
@@ -799,7 +860,7 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
   useMemo(() => {
     if (open) {
       setType("epargne");
-      setDraft({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM(), pauseDebut: "", pauseFin: "" });
+      setDraft({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM() });
       setHoldings([]);
       setSchedules([]);
       setApports([]);
@@ -810,17 +871,6 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
     setDraft((prev) => ({ ...prev, [key]: key === "name" ? value : parseFloat(value) || 0 }));
   }
 
-  const mensualiteCalc = type === "immobilier"
-    ? computeMensualite(draft.prixBien - draft.montant, draft.tauxPret, draft.dureePret)
-    : null;
-
-  const equiteActuelle = type === "immobilier"
-    ? (() => {
-        const [pauseStart, pauseEnd] = immoPauseMonths(draft);
-        return projectImmobilier(draft.montant, draft.prixBien, draft.tauxPret, draft.taux, draft.dureePret, 0, monthsSince(draft.dateAchat), pauseStart, pauseEnd)[0];
-      })()
-    : null;
-
   const totalCrypto = holdings.reduce((s, h) => s + h.quantity * (h.price ?? 0), 0);
 
   function handleSave() {
@@ -829,13 +879,10 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
     if (type === "epargne") {
       onAdd({ name: draft.name || "Nouveau placement", montant: draft.montant, mensuel: draft.mensuel, taux: draft.taux, mensuelSchedule: sched, apports: aps });
     } else if (type === "immobilier") {
-      const mensuel = computeMensualite(draft.prixBien - draft.montant, draft.tauxPret, draft.dureePret);
       onAdd({
+        ...draft,
         name: draft.name || "Résidence principale", type: "immobilier",
-        montant: draft.montant, mensuel, taux: draft.taux,
-        prixBien: draft.prixBien, tauxPret: draft.tauxPret, dureePret: draft.dureePret,
-        dateAchat: draft.dateAchat,
-        pauseDebut: draft.pauseDebut || undefined, pauseFin: draft.pauseFin || undefined,
+        mensuel: computeMensualite(capitalEmprunte(draft), draft.tauxPret ?? 0, (draft.dureePret ?? 0) * 12),
       });
     } else {
       onAdd({
@@ -860,7 +907,12 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
           {(["epargne", "immobilier", "crypto"] as const).map((t) => (
             <button
               key={t}
-              onClick={() => setType(t)}
+              onClick={() => {
+                if (t !== type && (t === "immobilier" || type === "immobilier")) {
+                  setDraft((p) => ({ ...p, taux: t === "immobilier" ? 1 : 5 }));
+                }
+                setType(t);
+              }}
               className={`flex-1 py-1.5 rounded-md text-sm font-medium transition-colors ${type === t ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
             >
               {TYPE_LABELS[t]}
@@ -877,69 +929,7 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
             />
           </div>
 
-          {type === "immobilier" && (
-            <>
-              <div className="space-y-1.5">
-                <Label>Date d'achat</Label>
-                <Input type="month" value={draft.dateAchat} max={currentYM()} onChange={(e) => setDraft((p) => ({ ...p, dateAchat: e.target.value }))} />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label>Prix du bien à l'achat (€)</Label>
-                  <NumberInput value={draft.prixBien} min={0} onChange={(v) => setDraft((p) => ({ ...p, prixBien: v }))} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Apport (€)</Label>
-                  <NumberInput value={draft.montant} min={0} onChange={(v) => setDraft((p) => ({ ...p, montant: v }))} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label>Taux du prêt</Label>
-                  <div className="relative">
-                    <NumberInput value={draft.tauxPret} step={0.1} onChange={(v) => setDraft((p) => ({ ...p, tauxPret: v }))} className="pr-8" />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">%</span>
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Durée (ans)</Label>
-                  <NumberInput value={draft.dureePret} min={1} max={30} onChange={(v) => setDraft((p) => ({ ...p, dureePret: v }))} />
-                </div>
-              </div>
-              <TauxField
-                label="Taux d'appréciation annuel"
-                value={draft.taux}
-                onChange={(v) => setDraft((p) => ({ ...p, taux: v }))}
-                presets={TAUX_PRESETS.immobilier}
-              />
-              <div className="space-y-2 border-t pt-3">
-                <Label className="text-sm font-medium">Pause de remboursement (optionnel)</Label>
-                <p className="text-xs text-muted-foreground">Si vous avez suspendu les mensualités sur une période : les intérêts s'accumulent sur le capital restant pendant cette pause, ce qui rallonge le prêt.</p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label>Début</Label>
-                    <Input type="month" value={draft.pauseDebut} onChange={(e) => setDraft((p) => ({ ...p, pauseDebut: e.target.value }))} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Fin (reprise)</Label>
-                    <Input type="month" value={draft.pauseFin} onChange={(e) => setDraft((p) => ({ ...p, pauseFin: e.target.value }))} />
-                  </div>
-                </div>
-              </div>
-              {mensualiteCalc !== null && (
-                <div className="rounded-md bg-muted px-3 py-2 flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">Mensualité calculée</span>
-                  <span className="text-sm font-semibold">{fmt(mensualiteCalc)}/mois</span>
-                </div>
-              )}
-              {equiteActuelle !== null && draft.dateAchat !== currentYM() && (
-                <div className="rounded-md bg-muted px-3 py-2 flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">Équité actuelle estimée</span>
-                  <span className="text-sm font-semibold">{fmt(equiteActuelle)}</span>
-                </div>
-              )}
-            </>
-          )}
+          {type === "immobilier" && <ImmoForm bien={draft} onChange={(patch) => setDraft((p) => ({ ...p, ...patch }))} />}
 
           {type === "epargne" && (
             <>
@@ -1015,17 +1005,6 @@ function CagnotteDialog({ cagnotte, color, canDelete, open, onOpenChange, onSave
     setDraft((prev) => prev ? ({ ...prev, [key]: key === "name" ? value : parseFloat(value) || 0 }) : prev);
   }
 
-  const mensualiteCalc = isImmo && draft.prixBien && draft.tauxPret && draft.dureePret
-    ? computeMensualite(draft.prixBien - draft.montant, draft.tauxPret, draft.dureePret)
-    : null;
-
-  const equiteActuelle = isImmo && draft.prixBien !== undefined && draft.tauxPret !== undefined && draft.dureePret !== undefined
-    ? (() => {
-        const [pauseStart, pauseEnd] = immoPauseMonths(draft);
-        return projectImmobilier(draft.montant, draft.prixBien, draft.tauxPret, draft.taux, draft.dureePret, 0, monthsSince(draft.dateAchat), pauseStart, pauseEnd)[0];
-      })()
-    : null;
-
   const dialogTitle = isImmo ? "Modifier le bien immobilier" : isCrypto ? "Modifier le portefeuille crypto" : "Modifier le placement";
 
   return (
@@ -1043,69 +1022,7 @@ function CagnotteDialog({ cagnotte, color, canDelete, open, onOpenChange, onSave
             <Input value={draft.name} onChange={(e) => field("name", e.target.value)} placeholder="Nom du placement" />
           </div>
 
-          {isImmo && (
-            <>
-              <div className="space-y-1.5">
-                <Label>Date d'achat</Label>
-                <Input type="month" value={draft.dateAchat ?? currentYM()} max={currentYM()} onChange={(e) => setDraft((p) => p ? { ...p, dateAchat: e.target.value } : p)} />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label>Prix du bien à l'achat (€)</Label>
-                  <NumberInput value={draft.prixBien ?? 0} min={0} onChange={(v) => setDraft((p) => p ? { ...p, prixBien: v } : p)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Apport (€)</Label>
-                  <NumberInput value={draft.montant} min={0} onChange={(v) => setDraft((p) => p ? { ...p, montant: v } : p)} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label>Taux du prêt</Label>
-                  <div className="relative">
-                    <NumberInput value={draft.tauxPret ?? 0} step={0.1} onChange={(v) => setDraft((p) => p ? { ...p, tauxPret: v } : p)} className="pr-8" />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">%</span>
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Durée (ans)</Label>
-                  <NumberInput value={draft.dureePret ?? 20} min={1} max={30} onChange={(v) => setDraft((p) => p ? { ...p, dureePret: v } : p)} />
-                </div>
-              </div>
-              <TauxField
-                label="Taux d'appréciation annuel"
-                value={draft.taux}
-                onChange={(v) => setDraft((p) => p ? { ...p, taux: v } : p)}
-                presets={TAUX_PRESETS.immobilier}
-              />
-              <div className="space-y-2 border-t pt-3">
-                <Label className="text-sm font-medium">Pause de remboursement (optionnel)</Label>
-                <p className="text-xs text-muted-foreground">Si vous avez suspendu les mensualités sur une période : les intérêts s'accumulent sur le capital restant pendant cette pause, ce qui rallonge le prêt.</p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label>Début</Label>
-                    <Input type="month" value={draft.pauseDebut ?? ""} onChange={(e) => setDraft((p) => p ? { ...p, pauseDebut: e.target.value } : p)} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Fin (reprise)</Label>
-                    <Input type="month" value={draft.pauseFin ?? ""} onChange={(e) => setDraft((p) => p ? { ...p, pauseFin: e.target.value } : p)} />
-                  </div>
-                </div>
-              </div>
-              {mensualiteCalc !== null && (
-                <div className="rounded-md bg-muted px-3 py-2 flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">Mensualité calculée</span>
-                  <span className="text-sm font-semibold">{fmt(mensualiteCalc)}/mois</span>
-                </div>
-              )}
-              {equiteActuelle !== null && (
-                <div className="rounded-md bg-muted px-3 py-2 flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">Équité actuelle estimée</span>
-                  <span className="text-sm font-semibold">{fmt(equiteActuelle)}</span>
-                </div>
-              )}
-            </>
-          )}
+          {isImmo && <ImmoForm key={draft.id} bien={draft} onChange={(patch) => setDraft((p) => p ? { ...p, ...patch } : p)} />}
 
           {isCrypto && (
             <CryptoForm
@@ -1258,10 +1175,10 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>Progression</span>
-                    <span>{Math.min(100, Math.round(totalNow / fireResult.capital * 100))}%</span>
+                    <span>{Math.max(0, Math.min(100, Math.round(totalNow / fireResult.capital * 100)))}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-muted overflow-hidden">
-                    <div className="h-full rounded-full bg-orange-500 transition-all duration-500" style={{ width: `${Math.min(100, totalNow / fireResult.capital * 100)}%` }} />
+                    <div className="h-full rounded-full bg-orange-500 transition-all duration-500" style={{ width: `${Math.max(0, Math.min(100, totalNow / fireResult.capital * 100))}%` }} />
                   </div>
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>{fmt(totalNow)}</span>
@@ -1464,7 +1381,7 @@ export default function Dashboard() {
   function saveCagnotte(updated: Cagnotte) {
     // Recalculate mensualité for immobilier
     if (updated.type === "immobilier" && updated.prixBien && updated.tauxPret && updated.dureePret) {
-      updated.mensuel = computeMensualite(updated.prixBien - updated.montant, updated.tauxPret, updated.dureePret);
+      updated.mensuel = computeMensualite(capitalEmprunte(updated), updated.tauxPret, updated.dureePret * 12);
     }
     setCagnottes((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
   }
@@ -1612,7 +1529,8 @@ export default function Dashboard() {
             <CardContent className="flex-1 pb-4 min-h-0">
               <ResponsiveContainer width="100%" height="100%" minHeight={320}>
                 {activeChart === "projection" ? (
-                  <BarChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 0 }} barCategoryGap="20%">
+                  <BarChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 0 }} barCategoryGap="20%" stackOffset="sign">
+                    <ReferenceLine y={0} stroke="hsl(var(--border))" />
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                     <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} interval={Math.floor(chartData.length / 8)} />
                     <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} tickFormatter={fmtShort} width={60} />

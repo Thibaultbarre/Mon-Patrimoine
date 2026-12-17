@@ -2,16 +2,17 @@
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from "recharts";
-import { PlusCircle, Trash2, Sun, Moon, ChevronDown, RefreshCw, GripVertical, Flame, Target, LogOut } from "lucide-react";
+import { Plus, Trash2, Sun, Moon, ChevronDown, RefreshCw, GripVertical, Flame, Target, LogOut } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { type BienImmo, capitalEmprunte, computeMensualite, currentYM, empruntAuto, estImmoComplet, projectImmobilier, resumeImmo } from "@/lib/immobilier";
-import * as SliderPrimitive from "@radix-ui/react-slider";
+import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
+import { Switch } from "@/components/ui/switch";
+import { bornesAuto, enEurosConstants, estBloque, tauxScenario, type Scenario } from "@/lib/scenarios";
 
 interface CryptoHolding {
   id: string;
@@ -42,6 +43,9 @@ interface Cagnotte extends BienImmo {
   taux: number;
   visible?: boolean;
   type?: "epargne" | "immobilier" | "crypto";
+  bloque?: boolean;        // pas vendable rapidement
+  tauxPrudent?: number;    // fourchette, automatique si absente
+  tauxOptimiste?: number;
   holdings?: CryptoHolding[];
   mensuelSchedule?: MensuelSchedule[];
   apports?: Apport[];
@@ -59,7 +63,7 @@ function getColor(c: { color?: string }, idx: number): string {
   return c.color ?? PALETTE[idx % PALETTE.length];
 }
 const MAX_YEARS = 60;
-const YEAR_TICKS = [1, 10, 20, 30, 40, 50, 60];
+const ETAPES = [5, 10, 20, 30];
 const MONTHS_FR = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
 
 const TAUX_PRESETS = {
@@ -168,9 +172,9 @@ function projectMonthlyWithSchedule(
 function projectCagnotte(
   c: Cagnotte,
   years: number,
-  opts?: { noInterest?: boolean; noSavings?: boolean }
+  opts?: { noInterest?: boolean; noSavings?: boolean; scenario?: Scenario }
 ): number[] {
-  const taux = opts?.noInterest ? 0 : c.taux;
+  const taux = opts?.noInterest ? 0 : tauxScenario(c, opts?.scenario ?? "probable");
   const mensuel = opts?.noSavings ? 0 : c.mensuel;
   const schedule = opts?.noSavings ? [] : (c.mensuelSchedule ?? []);
   const apports = c.apports ?? [];
@@ -193,8 +197,8 @@ function fmt(n: number): string {
 }
 
 function fmtShort(n: number): string {
-  if (Math.abs(n) >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M€";
-  if (Math.abs(n) >= 1_000) return (n / 1_000).toFixed(0) + "k€";
+  if (Math.abs(n) >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(".", ",") + "\u00a0M€";
+  if (Math.abs(n) >= 1_000) return (n / 1_000).toFixed(0) + "\u00a0k€";
   return Math.round(n) + "€";
 }
 
@@ -253,7 +257,7 @@ function TauxField({
             onClick={() => onChange(p.value)}
             className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
               value === p.value
-                ? "bg-green-400 text-black border-green-400"
+                ? "bg-primary text-primary-foreground border-primary"
                 : "bg-background text-muted-foreground border-border hover:border-foreground hover:text-foreground"
             }`}
           >
@@ -264,40 +268,6 @@ function TauxField({
       <div className="relative">
         <NumberInput value={value} onChange={onChange} step={step} placeholder="0" className="pr-8" />
         <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">%</span>
-      </div>
-    </div>
-  );
-}
-
-function YearSlider({ value, onChange }: { value: number; onChange: (y: number) => void }) {
-  return (
-    <div className="pt-4">
-      <SliderPrimitive.Root
-        min={1}
-        max={MAX_YEARS}
-        step={1}
-        value={[value]}
-        onValueChange={([v]) => onChange(v)}
-        className="relative flex w-full touch-none select-none items-center h-5"
-        aria-label="Horizon de projection"
-      >
-        <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-border">
-          <SliderPrimitive.Range className="absolute h-full bg-primary" />
-        </SliderPrimitive.Track>
-        <SliderPrimitive.Thumb className="block h-5 w-5 rounded-full border-2 border-primary bg-background shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-grab active:cursor-grabbing" />
-      </SliderPrimitive.Root>
-      <div className="relative h-4 mt-1.5 text-[11px] text-muted-foreground">
-        {YEAR_TICKS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => onChange(t)}
-            className={`absolute -translate-x-1/2 hover:text-foreground transition-colors ${t === value ? "text-foreground font-semibold" : ""}`}
-            style={{ left: `${((t - 1) / (MAX_YEARS - 1)) * 100}%` }}
-          >
-            {t}
-          </button>
-        ))}
       </div>
     </div>
   );
@@ -352,7 +322,7 @@ function ColorDot({ color, onChange }: { color: string; onChange: (c: string) =>
     <div className="relative flex-shrink-0">
       <button
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
-        className="h-3 w-3 rounded-full block transition-transform hover:scale-125 focus:outline-none"
+        className="h-3.5 w-3.5 rounded-full block ring-1 ring-foreground/25 transition-transform hover:scale-125 focus:outline-none"
         style={{ background: color }}
         aria-label="Changer la couleur"
       />
@@ -722,7 +692,7 @@ function ResumeLigne({ label, value, strong, negative }: { label: string; value:
   return (
     <div className="flex items-center justify-between gap-4">
       <span className={`text-xs ${strong ? "font-medium text-foreground" : "text-muted-foreground"}`}>{label}</span>
-      <span className={`text-sm text-right tabular-nums ${strong ? "font-bold" : "font-medium"} ${negative ? "text-red-500" : ""}`}>{value}</span>
+      <span className={`text-sm text-right ${strong ? "font-bold" : "font-medium"} ${negative ? "text-red-500" : ""}`}>{value}</span>
     </div>
   );
 }
@@ -850,9 +820,41 @@ function ImmoForm({ bien, onChange }: { bien: BienImmo; onChange: (patch: Partia
   );
 }
 
+function HypothesesField({ placement, onChange }: {
+  placement: { type?: Cagnotte["type"]; taux: number; bloque?: boolean; tauxPrudent?: number; tauxOptimiste?: number };
+  onChange: (patch: Pick<Cagnotte, "bloque" | "tauxPrudent" | "tauxOptimiste">) => void;
+}) {
+  const [bas, haut] = bornesAuto(placement);
+  const auto = (n: number) => `Auto : ${n.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}`;
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <p className="text-sm font-semibold">Fourchette</p>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="taux-prudent">Taux prudent (%)</Label>
+          <OptionalNumberInput id="taux-prudent" value={placement.tauxPrudent} step={0.1} placeholder={auto(bas)} onChange={(v) => onChange({ tauxPrudent: v })} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="taux-optimiste">Taux optimiste (%)</Label>
+          <OptionalNumberInput id="taux-optimiste" value={placement.tauxOptimiste} step={0.1} placeholder={auto(haut)} onChange={(v) => onChange({ tauxOptimiste: v })} />
+        </div>
+      </div>
+      {placement.type !== "immobilier" && (
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium">Argent bloqué</p>
+            <p className="text-xs text-muted-foreground">Impossible à vendre rapidement, comme des actions non cotées.</p>
+          </div>
+          <Switch checked={!!placement.bloque} onChange={(v) => onChange({ bloque: v || undefined })} aria-label="Argent bloqué" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
   const [type, setType] = useState<"epargne" | "immobilier" | "crypto">("epargne");
-  const [draft, setDraft] = useState<BienImmo & { name: string; mensuel: number }>({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM() });
+  const [draft, setDraft] = useState<BienImmo & Pick<Cagnotte, "bloque" | "tauxPrudent" | "tauxOptimiste"> & { name: string; mensuel: number }>({ name: "", montant: 0, mensuel: 0, taux: 5, prixBien: 300000, tauxPret: 3.5, dureePret: 20, dateAchat: currentYM() });
   const [holdings, setHoldings] = useState<CryptoHolding[]>([]);
   const [schedules, setSchedules] = useState<MensuelSchedule[]>([]);
   const [apports, setApports] = useState<Apport[]>([]);
@@ -874,10 +876,11 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
   const totalCrypto = holdings.reduce((s, h) => s + h.quantity * (h.price ?? 0), 0);
 
   function handleSave() {
+    const hypotheses = { bloque: draft.bloque, tauxPrudent: draft.tauxPrudent, tauxOptimiste: draft.tauxOptimiste };
     const sched = schedules.length ? schedules : undefined;
     const aps = apports.length ? apports : undefined;
     if (type === "epargne") {
-      onAdd({ name: draft.name || "Nouveau placement", montant: draft.montant, mensuel: draft.mensuel, taux: draft.taux, mensuelSchedule: sched, apports: aps });
+      onAdd({ name: draft.name || "Nouveau placement", montant: draft.montant, mensuel: draft.mensuel, taux: draft.taux, mensuelSchedule: sched, apports: aps, ...hypotheses });
     } else if (type === "immobilier") {
       onAdd({
         ...draft,
@@ -888,7 +891,7 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
       onAdd({
         name: draft.name || "Crypto", type: "crypto",
         montant: totalCrypto, mensuel: draft.mensuel, taux: draft.taux,
-        holdings, mensuelSchedule: sched, apports: aps,
+        holdings, mensuelSchedule: sched, apports: aps, ...hypotheses,
       });
     }
     onOpenChange(false);
@@ -974,9 +977,11 @@ function AddDialog({ open, onOpenChange, onAdd }: AddDialogProps) {
               onApportsChange={setApports}
             />
           )}
+
+          <HypothesesField key={type} placement={{ ...draft, type }} onChange={(patch) => setDraft((p) => ({ ...p, ...patch }))} />
         </div>
         <DialogFooter>
-          <Button onClick={handleSave} className="bg-green-400 hover:bg-green-500 text-black">Ajouter</Button>
+          <Button onClick={handleSave} variant="accent">Ajouter</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1077,6 +1082,8 @@ function CagnotteDialog({ cagnotte, color, canDelete, open, onOpenChange, onSave
               </div>
             </>
           )}
+
+          <HypothesesField key={`h${draft.id}`} placement={draft} onChange={(patch) => setDraft((p) => p ? { ...p, ...patch } : p)} />
         </div>
         <DialogFooter className="flex-row items-center justify-between sm:justify-between gap-2">
           <div>
@@ -1099,7 +1106,7 @@ function CagnotteDialog({ cagnotte, color, canDelete, open, onOpenChange, onSave
               </div>
             )}
           </div>
-          <Button onClick={() => { onSave(draft); onOpenChange(false); }} className="bg-green-400 hover:bg-green-500 text-black">Enregistrer</Button>
+          <Button onClick={() => { onSave(draft); onOpenChange(false); }} variant="accent">Enregistrer</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1109,7 +1116,7 @@ function CagnotteDialog({ cagnotte, color, canDelete, open, onOpenChange, onSave
 function LogoutButton() {
   const { signOut } = useClerk();
   return (
-    <Button variant="outline" size="icon" onClick={() => signOut({ redirectUrl: "/sign-in" })} aria-label="Se déconnecter">
+    <Button variant="ghost" size="icon" onClick={() => signOut({ redirectUrl: "/sign-in" })} aria-label="Se déconnecter">
       <LogOut className="h-4 w-4" />
     </Button>
   );
@@ -1123,14 +1130,6 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
 }) {
   const FIRE_RATES = [3, 3.5, 4, 5];
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex items-center gap-2">
-          <Flame className="h-5 w-5 text-orange-500" />
-          <CardTitle className="text-base">Objectif FIRE</CardTitle>
-        </div>
-      </CardHeader>
-      <CardContent>
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <div className="space-y-2">
             <p className="text-sm font-medium text-foreground">Dépenses mensuelles souhaitées</p>
@@ -1149,7 +1148,7 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
             <div className="flex flex-wrap gap-1.5">
               {FIRE_RATES.map((r) => (
                 <button key={r} onClick={() => onFireRateChange(r)}
-                  className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${fireRate === r ? "bg-green-400 text-black border-green-400 font-semibold" : "border-border text-muted-foreground hover:border-foreground hover:text-foreground"}`}>
+                  className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${fireRate === r ? "bg-primary text-primary-foreground border-primary font-semibold" : "border-border text-muted-foreground hover:border-foreground hover:text-foreground"}`}>
                   {r}%
                 </button>
               ))}
@@ -1160,7 +1159,7 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
               <div className="flex items-center gap-2">
                 <Flame className="h-6 w-6 text-orange-500" />
                 <div>
-                  <p className="font-bold text-green-500 text-lg">Objectif atteint !</p>
+                  <p className="font-bold text-accent-strong text-lg">Objectif atteint !</p>
                   <p className="text-xs text-muted-foreground">Ton patrimoine actuel couvre déjà cet objectif.</p>
                 </div>
               </div>
@@ -1194,8 +1193,6 @@ function FireCard({ fireResult, fireTarget, onFireTargetChange, fireRate, onFire
             )}
           </div>
         </div>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -1357,22 +1354,55 @@ export default function Dashboard() {
 
   const visibleCagnottes = cagnottes.filter((c) => c.visible !== false);
 
-  const chartData = useMemo(() => {
-    const totalMonths = years * 12;
-    const projOpts = { noInterest: !enableInterest, noSavings: !enableSavings };
-    const allPoints = Array.from({ length: totalMonths + 1 }, (_, m) => {
-      const row: Record<string, number | string> = { month: monthLabel(m, currentYear, currentMonth) };
-      visibleCagnottes.forEach((c) => {
-        const pts = projectCagnotte(c, years, projOpts);
-        row[c.name] = Math.round(pts[m] ?? 0);
-      });
-      return row;
-    });
-    const maxBars = 60;
-    if (allPoints.length <= maxBars) return allPoints;
-    const step = Math.ceil(allPoints.length / maxBars);
-    return allPoints.filter((_, i) => i % step === 0 || i === allPoints.length - 1);
-  }, [cagnottes, years, currentYear, currentMonth, enableInterest, enableSavings]);
+  const [constants, setConstants] = useState(true);
+  const unite = (n: number, m: number) => (constants ? enEurosConstants(n, m) : n);
+
+  // Projections de chaque placement visible, dans les trois scénarios, jusqu'à la plus lointaine étape affichée
+  const horizonMax = Math.max(years, ETAPES[ETAPES.length - 1]);
+  const projections = useMemo(() => {
+    const opts = { noInterest: !enableInterest, noSavings: !enableSavings };
+    return visibleCagnottes.map((c) => ({
+      c,
+      prudent: projectCagnotte(c, horizonMax, { ...opts, scenario: "prudent" }),
+      probable: projectCagnotte(c, horizonMax, opts),
+      optimiste: projectCagnotte(c, horizonMax, { ...opts, scenario: "optimiste" }),
+    }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cagnottes, horizonMax, enableInterest, enableSavings]);
+
+  function totalA(m: number, scenario: Scenario, filtre: (c: Cagnotte) => boolean = () => true): number {
+    return unite(projections.reduce((s, p) => s + (filtre(p.c) ? p[scenario][m] : 0), 0), m);
+  }
+  function pointA(m: number): PointHorizon {
+    return {
+      mois: m, label: monthLabel(m, currentYear, currentMonth),
+      prudent: totalA(m, "prudent"), probable: totalA(m, "probable"), optimiste: totalA(m, "optimiste"),
+    };
+  }
+  // Au plus ~60 points affichés, le dernier mois toujours compris
+  const pas = Math.max(1, Math.ceil((years * 12) / 60));
+  const moisAffiches = Array.from({ length: Math.floor((years * 12) / pas) + 1 }, (_, i) => i * pas);
+  if (moisAffiches[moisAffiches.length - 1] !== years * 12) moisAffiches.push(years * 12);
+  const points = moisAffiches.map(pointA);
+  // Barres : une vingtaine suffit, plus elles deviennent illisibles
+  const pasBarres = Math.max(1, Math.ceil((years * 12) / 24));
+  const moisBarres = Array.from({ length: Math.floor((years * 12) / pasBarres) + 1 }, (_, i) => i * pasBarres);
+  const chartData = moisBarres.map((m) => {
+    const row: Record<string, number | string> = { month: monthLabel(m, currentYear, currentMonth) };
+    projections.forEach((p) => { row[`p${p.c.id}`] = Math.round(unite(p.probable[m], m)); });
+    return row;
+  });
+  // Échelle ajustée : un petit montant négatif ne doit pas réserver une grande bande vide
+  const sommes = moisBarres.map((m) => projections.reduce(([pos, neg], p) => {
+    const v = unite(p.probable[m], m);
+    return v >= 0 ? [pos + v, neg] : [pos, neg + v];
+  }, [0, 0]));
+  const hautMax = Math.max(1, ...sommes.map(([pos]) => pos));
+  const basMin = Math.min(0, ...sommes.map(([, neg]) => neg));
+  const ordre = Math.pow(10, Math.floor(Math.log10((hautMax - basMin) / 4)));
+  const ecart = [1, 2, 2.5, 5, 10].map((k) => k * ordre).find((e) => (hautMax - basMin) / e <= 5)!;
+  const graduations: number[] = [];
+  for (let k = Math.ceil(basMin / ecart); k * ecart <= hautMax; k++) graduations.push(k * ecart);
 
   const mensuelCagnottes = visibleCagnottes.filter((c) => c.type !== "immobilier");
 
@@ -1404,8 +1434,6 @@ export default function Dashboard() {
   }, [cagnottes, years, currentYear, currentMonth]);
 
   const totalNow = visibleCagnottes.reduce((s, c) => s + getCurrentValeur(c), 0);
-  const lastRow = chartData[chartData.length - 1];
-  const totalFuture = lastRow ? visibleCagnottes.reduce((s, c) => s + ((lastRow[c.name] as number) || 0), 0) : 0;
   const mensuelTotal = visibleCagnottes.filter((c) => c.type !== "immobilier").reduce((s, c) => s + getCurrentMensuel(c), 0);
 
   const fireResult = useMemo(() => {
@@ -1448,203 +1476,210 @@ export default function Dashboard() {
 
   function deleteCagnotte(id: number) { setCagnottes((prev) => prev.filter((c) => c.id !== id)); }
 
-  return (
-    <div className="min-h-screen bg-background p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+  const segment = (actif: boolean) =>
+    `rounded-full px-4 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${actif ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`;
 
-        <div className="flex items-start justify-between">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-3xl font-bold tracking-tight">Mon Patrimoine</h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="icon" onClick={() => setDark((d) => !d)} aria-label="Changer le thème">
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+  return (
+    <div className="min-h-screen bg-background px-4 py-5 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1280px]">
+
+        <header className="mb-5 flex items-center justify-between">
+          <h1 className="text-xl font-semibold tracking-tight">Mon patrimoine</h1>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon" onClick={() => setDark((d) => !d)} aria-label="Changer le thème">
+              {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </Button>
             <LogoutButton />
           </div>
-        </div>
+        </header>
 
         {syncMessage && (
-          <p role="status" className="rounded-lg border border-orange-500 bg-card px-4 py-3 text-sm">{syncMessage}</p>
+          <p role="status" className="mb-5 rounded-xl bg-brand px-4 py-3 text-sm font-medium text-brand-foreground">{syncMessage}</p>
         )}
 
-        {/* Main layout */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">
-
-          {/* Left: Placements */}
-          <div className="space-y-2">
-            {/* Patrimoine actuel */}
-            <div className="rounded-lg border bg-card px-3 py-3 mb-1">
-              <p className="text-xs text-muted-foreground mb-0.5">Patrimoine actuel</p>
-              <p className="text-xl font-bold">{fmt(totalNow)}</p>
-            </div>
-            {cagnottes.map((c, i) => {
-              const color = getColor(c, i);
-              const isVisible = c.visible !== false;
-              const isDragging = dragIdx === i;
-              const isOver = dragOverIdx === i;
-              return (
-                <div
-                  key={c.id}
-                  draggable
-                  onDragStart={(e) => { dragSrcRef.current = i; setDragIdx(i); e.dataTransfer.effectAllowed = "move"; }}
-                  onDragEnter={(e) => { e.preventDefault(); if (dragSrcRef.current !== i) setDragOverIdx(i); }}
-                  onDragOver={(e) => { e.preventDefault(); }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const from = dragSrcRef.current;
-                    if (from === null || from === i) { setDragOverIdx(null); return; }
-                    const next = [...cagnottes];
-                    const [item] = next.splice(from, 1);
-                    next.splice(i, 0, item);
-                    setCagnottes(next);
-                    dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null);
-                  }}
-                  onDragEnd={() => { dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null); }}
-                  className={`flex items-center gap-3 rounded-lg border bg-card px-3 py-3 transition-colors hover:bg-accent select-none
-                    ${isDragging ? "opacity-40" : ""}
-                    ${isOver && dragIdx !== i ? "border-primary" : ""}`}
-                >
-                  {/* drag handle */}
-                  <GripVertical className="h-4 w-4 text-muted-foreground/40 flex-shrink-0 cursor-grab active:cursor-grabbing" />
-                  {/* color picker */}
-                  <ColorDot color={color} onChange={(newColor) =>
-                    setCagnottes((prev) => prev.map((x) => x.id === c.id ? { ...x, color: newColor } : x))
-                  } />
-                  {/* title + amount */}
-                  <button onClick={() => openEdit(c.id)} className="flex-1 flex items-center justify-between min-w-0 text-left gap-2">
-                    <span className="font-bold tracking-tight text-foreground truncate">{c.name}</span>
-                    <span className="text-sm text-muted-foreground flex-shrink-0">{fmt(getCurrentValeur(c))}</span>
-                  </button>
-                  {/* visibility toggle */}
-                  <button
-                    onClick={() => toggleVisible(c.id)}
-                    className={`flex items-center flex-shrink-0 w-9 h-5 rounded-full p-0.5 transition-colors duration-200 ${isVisible ? "bg-green-400" : "bg-border"}`}
-                    aria-label={isVisible ? "Masquer du graphique" : "Afficher dans le graphique"}
-                  >
-                    <span className={`h-4 w-4 rounded-full bg-white dark:bg-black shadow-sm transition-transform duration-200 ${isVisible ? "translate-x-[16px]" : "translate-x-0"}`} />
-                  </button>
-                </div>
-              );
-            })}
-            <Button variant="outline" className="w-full mt-1" onClick={() => setAddDialogOpen(true)}>
-              <PlusCircle className="h-4 w-4" />
-              Ajouter un placement
-            </Button>
+        {loaded ? (
+          <Horizon
+            points={points}
+            disponible={visibleCagnottes.reduce((t, c) => t + (estBloque(c) ? 0 : getCurrentValeur(c)), 0)}
+            bloque={visibleCagnottes.reduce((t, c) => t + (estBloque(c) ? getCurrentValeur(c) : 0), 0)}
+            masques={cagnottes.filter((c) => c.visible === false).map((c) => `${c.name} (${fmt(getCurrentValeur(c))})`)}
+            years={years} maxYears={MAX_YEARS} onYears={setYears} anneeDepart={currentYear}
+            constants={constants} onConstants={setConstants}
+            interets={enableInterest} onInterets={setEnableInterest}
+            versements={enableSavings} onVersements={setEnableSavings}
+          />
+        ) : (
+          <div className="flex min-h-[640px] items-center justify-center rounded-[28px] bg-horizon text-horizon-soft">
+            {syncMessage ? "Données indisponibles" : "Chargement de tes données…"}
           </div>
+        )}
 
-          {/* Right: Chart */}
-          <Card className="flex flex-col h-full">
-            <CardHeader>
-              <div className="flex items-start justify-between gap-2 flex-wrap">
+        {loaded && (
+        <div className="mt-10 grid grid-cols-1 gap-x-12 gap-y-12 lg:grid-cols-[380px_minmax(0,1fr)]">
+
+          <section aria-labelledby="titre-placements">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 id="titre-placements" className="text-lg font-semibold tracking-tight">Placements</h2>
+              <Button variant="accent" size="sm" onClick={() => setAddDialogOpen(true)}>
+                <Plus className="h-4 w-4" />Ajouter
+              </Button>
+            </div>
+            <ul className="divide-y">
+              {cagnottes.map((c, i) => {
+                const color = getColor(c, i);
+                const isVisible = c.visible !== false;
+                const valeur = getCurrentValeur(c);
+                const isOver = dragOverIdx === i && dragIdx !== i;
+                return (
+                  <li
+                    key={c.id}
+                    draggable
+                    onDragStart={(e) => { dragSrcRef.current = i; setDragIdx(i); e.dataTransfer.effectAllowed = "move"; }}
+                    onDragEnter={(e) => { e.preventDefault(); if (dragSrcRef.current !== i) setDragOverIdx(i); }}
+                    onDragOver={(e) => { e.preventDefault(); }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = dragSrcRef.current;
+                      if (from === null || from === i) { setDragOverIdx(null); return; }
+                      const next = [...cagnottes];
+                      const [item] = next.splice(from, 1);
+                      next.splice(i, 0, item);
+                      setCagnottes(next);
+                      dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null);
+                    }}
+                    onDragEnd={() => { dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null); }}
+                    className={`group flex select-none items-center gap-3 py-3.5 ${dragIdx === i ? "opacity-40" : ""} ${isOver ? "bg-accent" : ""}`}
+                  >
+                    <GripVertical className="-ml-1 h-4 w-4 flex-shrink-0 cursor-grab text-muted-foreground/60 active:cursor-grabbing" />
+                    <ColorDot color={color} onChange={(newColor) =>
+                      setCagnottes((prev) => prev.map((x) => x.id === c.id ? { ...x, color: newColor } : x))
+                    } />
+                    <button
+                      onClick={() => openEdit(c.id)}
+                      className={`flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${isVisible ? "" : "opacity-60"}`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold group-hover:underline group-hover:underline-offset-4">{c.name}</span>
+                        <span className="block text-sm text-muted-foreground">
+                          {c.taux.toLocaleString("fr-FR")} % par an{estBloque(c) ? ", bloqué" : ""}
+                        </span>
+                      </span>
+                      <span className={`flex-shrink-0 font-semibold ${valeur < 0 ? "text-negative" : ""}`}>{fmt(valeur)}</span>
+                    </button>
+                    <Switch checked={isVisible} onChange={() => toggleVisible(c.id)} aria-label={`Compter ${c.name}`} />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <div className="min-w-0 space-y-12">
+            <section aria-labelledby="titre-etapes">
+              <h2 id="titre-etapes" className="text-lg font-semibold tracking-tight">Les prochaines étapes</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Montants nets en {constants ? "euros d'aujourd'hui" : "euros de chaque année"}. Choisis une ligne pour la voir sur le graphique.
+              </p>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-right text-sm sm:text-base">
+                  <thead className="text-sm text-muted-foreground">
+                    <tr className="border-b">
+                      <th scope="col" className="py-2.5 pl-1 pr-2 text-left font-medium">Dans</th>
+                      <th scope="col" className="px-1.5 py-2.5 font-medium sm:px-3">Prudent</th>
+                      <th scope="col" className="px-1.5 py-2.5 font-medium sm:px-3">Probable</th>
+                      <th scope="col" className="px-1.5 py-2.5 font-medium sm:px-3">Optimiste</th>
+                      <th scope="col" className="hidden py-2.5 pl-3 pr-1 font-medium sm:table-cell">Dont disponible</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ETAPES.map((a) => {
+                      const p = pointA(a * 12);
+                      return (
+                        <tr key={a} onClick={() => setYears(a)} className={`cursor-pointer border-b transition-colors hover:bg-accent ${a === years ? "bg-accent" : ""}`}>
+                          <th scope="row" className="whitespace-nowrap py-3 pr-2 text-left font-medium">
+                            <button type="button" aria-pressed={a === years} onClick={(e) => { e.stopPropagation(); setYears(a); }} className="rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                              {a} ans <span className="hidden font-normal text-muted-foreground sm:inline">({currentYear + a})</span>
+                            </button>
+                          </th>
+                          <td className="whitespace-nowrap px-1.5 py-3 sm:px-3 text-muted-foreground">{fmtArrondi(p.prudent)}</td>
+                          <td className="whitespace-nowrap px-1.5 py-3 sm:px-3 font-semibold">{fmtArrondi(p.probable)}</td>
+                          <td className="whitespace-nowrap px-1.5 py-3 sm:px-3 text-muted-foreground">{fmtArrondi(p.optimiste)}</td>
+                          <td className="hidden whitespace-nowrap py-3 pl-3 pr-1 text-muted-foreground sm:table-cell">{fmtArrondi(totalA(a * 12, "probable", (c) => !estBloque(c)))}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section aria-labelledby="titre-detail">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-1.5 text-sm text-muted-foreground mb-1">
-                    {activeChart === "projection" ? "Projection dans" : "Épargne mensuelle dans"}
-                    <span className="font-semibold text-foreground tabular-nums">{years} an{years > 1 ? "s" : ""}</span>
-                    <span className="tabular-nums">· {currentYear + years}</span>
-                  </div>
-                  <p className="text-2xl font-bold text-primary">
-                    {activeChart === "projection"
-                      ? fmt(totalFuture)
-                      : <>{fmt(mensuelTotal)}<span className="text-sm font-normal text-muted-foreground">/mois</span></>
-                    }
+                  <h2 id="titre-detail" className="text-lg font-semibold tracking-tight">
+                    {activeChart === "projection" ? "Ce qui compose ton patrimoine" : "Ce que tu mets de côté"}
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {activeChart === "projection" ? "Scénario probable, placement par placement" : `${fmt(mensuelTotal)} par mois actuellement`}
                   </p>
                 </div>
-                <div className="flex rounded-md border bg-muted p-0.5 gap-0.5 text-xs">
-                  {([["projection", "Projection"], ["mensuel", "Épargne mensuelle"]] as const).map(([key, label]) => (
-                    <button
-                      key={key}
-                      onClick={() => setActiveChart(key)}
-                      className={`px-3 py-1 rounded transition-colors font-medium ${activeChart === key ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                    >
-                      {label}
-                    </button>
+                <div className="flex rounded-full bg-muted p-1">
+                  {([["projection", "Répartition"], ["mensuel", "Épargne mensuelle"]] as const).map(([key, label]) => (
+                    <button key={key} type="button" aria-pressed={activeChart === key} onClick={() => setActiveChart(key)} className={segment(activeChart === key)}>{label}</button>
                   ))}
                 </div>
               </div>
-              <YearSlider value={years} onChange={setYears} />
-              {activeChart === "projection" && (
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-3 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <button
-                      type="button"
-                      onClick={() => setEnableInterest((v) => !v)}
-                      className={`flex items-center flex-shrink-0 w-9 h-5 rounded-full p-0.5 transition-colors duration-200 ${enableInterest ? "bg-green-400" : "bg-border"}`}
-                      aria-label="Activer les intérêts composés"
-                    >
-                      <span className={`h-4 w-4 rounded-full bg-white dark:bg-black shadow-sm transition-transform duration-200 ${enableInterest ? "translate-x-[16px]" : "translate-x-0"}`} />
-                    </button>
-                    <span className={enableInterest ? "text-foreground" : "text-muted-foreground"}>Intérêts composés</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <button
-                      type="button"
-                      onClick={() => setEnableSavings((v) => !v)}
-                      className={`flex items-center flex-shrink-0 w-9 h-5 rounded-full p-0.5 transition-colors duration-200 ${enableSavings ? "bg-green-400" : "bg-border"}`}
-                      aria-label="Activer l'épargne mensuelle"
-                    >
-                      <span className={`h-4 w-4 rounded-full bg-white dark:bg-black shadow-sm transition-transform duration-200 ${enableSavings ? "translate-x-[16px]" : "translate-x-0"}`} />
-                    </button>
-                    <span className={enableSavings ? "text-foreground" : "text-muted-foreground"}>Épargne mensuelle</span>
-                  </label>
-                </div>
-              )}
-            </CardHeader>
-            <CardContent className="flex-1 pb-4 min-h-0">
-              <ResponsiveContainer width="100%" height="100%" minHeight={320}>
-                {activeChart === "projection" ? (
-                  <BarChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 0 }} barCategoryGap="20%" stackOffset="sign">
-                    <ReferenceLine y={0} stroke="hsl(var(--border))" />
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                    <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} interval={Math.floor(chartData.length / 8)} />
-                    <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} tickFormatter={fmtShort} width={60} />
-                    <Tooltip content={<CustomTooltip />} cursor={{ fill: "hsl(var(--muted))", opacity: 0.3 }} />
-                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: "13px", paddingTop: "16px" }}
-                      formatter={(value) => <span style={{ color: "hsl(var(--muted-foreground))" }}>{value}</span>}
-                      payload={visibleCagnottes.map((c) => ({ value: c.name, type: "circle" as const, color: getColor(c, cagnottes.indexOf(c)) }))}
-                    />
-                    {[...visibleCagnottes].reverse().map((c, i) => (
-                      <Bar key={c.id} dataKey={c.name} stackId="stack" fill={getColor(c, cagnottes.indexOf(c))}
-                        radius={i === 0 ? [3, 3, 0, 0] : [0, 0, 0, 0]} />
-                    ))}
-                  </BarChart>
-                ) : (
-                  <LineChart data={chartDataMensuel} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                    <XAxis dataKey="month" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 12 }} tickLine={false} axisLine={{ stroke: "hsl(var(--border))" }} interval={Math.floor(chartDataMensuel.length / 8)} />
-                    <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} tickFormatter={fmtShort} width={60} domain={[0, (max: number) => Math.round(max * 1.25)]} />
-                    <Tooltip content={<MensuelTooltip />} cursor={{ stroke: "hsl(var(--border))" }} />
-                    <Line
-                      type="stepAfter"
-                      dataKey="total"
-                      stroke="hsl(var(--primary))"
-                      strokeWidth={2}
-                      dot={(props: any) => {
-                        const { cx, cy, payload } = props;
-                        if (!payload.changeLabel) return <circle key={`d-${cx}`} cx={cx} cy={cy} r={0} fill="none" />;
-                        return <circle key={`d-${cx}`} cx={cx} cy={cy} r={5} fill="hsl(var(--primary))" stroke="hsl(var(--background))" strokeWidth={2} />;
-                      }}
-                      activeDot={{ r: 5, fill: "hsl(var(--primary))", stroke: "hsl(var(--background))", strokeWidth: 2 }}
-                      name="Total mensuel"
-                    />
-                  </LineChart>
-                )}
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-        </div>
+              <div className="mt-5 h-[340px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  {activeChart === "projection" ? (
+                    <BarChart data={chartData} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="25%" stackOffset="sign">
+                      <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
+                      <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" />
+                      <XAxis dataKey="month" tickFormatter={(v: string) => v.split(" ")[1]} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} interval={Math.max(0, Math.ceil(chartData.length / 6) - 1)} />
+                      <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} tickFormatter={fmtShort} width={62} ticks={graduations} domain={[basMin, hautMax]} interval={0} />
+                      <Tooltip content={<CustomTooltip />} cursor={{ fill: "hsl(var(--muted))", opacity: 0.6 }} />
+                      <Legend iconType="circle" iconSize={9} wrapperStyle={{ fontSize: "14px", paddingTop: "12px" }}
+                        formatter={(value) => <span style={{ color: "hsl(var(--foreground))" }}>{value}</span>}
+                        payload={visibleCagnottes.map((c) => ({ value: c.name, type: "circle" as const, color: getColor(c, cagnottes.indexOf(c)) }))}
+                      />
+                      {[...visibleCagnottes].reverse().map((c) => (
+                        <Bar key={c.id} dataKey={`p${c.id}`} name={c.name} stackId="stack" fill={getColor(c, cagnottes.indexOf(c))} stroke="hsl(var(--background))" strokeWidth={1} isAnimationActive={false} />
+                      ))}
+                    </BarChart>
+                  ) : (
+                    <LineChart data={chartDataMensuel} margin={{ top: 24, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid stroke="hsl(var(--border))" vertical={false} />
+                      <XAxis dataKey="month" tickFormatter={(v: string) => v.split(" ")[1]} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} interval={Math.max(0, Math.ceil(chartDataMensuel.length / 6) - 1)} />
+                      <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 13 }} tickLine={false} axisLine={false} tickFormatter={fmtShort} width={58} domain={[0, (max: number) => Math.round(max * 1.25)]} />
+                      <Tooltip content={<MensuelTooltip />} cursor={{ stroke: "hsl(var(--border))" }} />
+                      <Line
+                        type="stepAfter" dataKey="total" name="Total mensuel" stroke="hsl(var(--accent-strong))" strokeWidth={2.5} isAnimationActive={false}
+                        dot={(props: any) => {
+                          const { cx, cy, payload } = props;
+                          return <circle key={`d-${cx}`} cx={cx} cy={cy} r={payload.changeLabel ? 5 : 0} fill="hsl(var(--accent-strong))" stroke="hsl(var(--background))" strokeWidth={2} />;
+                        }}
+                        activeDot={{ r: 5, fill: "hsl(var(--accent-strong))", stroke: "hsl(var(--background))", strokeWidth: 2 }}
+                      />
+                    </LineChart>
+                  )}
+                </ResponsiveContainer>
+              </div>
+            </section>
 
-        {/* FIRE Card */}
-        <div className="lg:col-start-2">
-          <FireCard
-            fireResult={fireResult}
-            fireTarget={fireTarget}
-            onFireTargetChange={setFireTarget}
-            fireRate={fireRate}
-            onFireRateChange={setFireRate}
-            totalNow={totalNow}
-          />
+            <details className="group border-t pt-5">
+              <summary className="flex cursor-pointer list-none items-center justify-between rounded-md text-lg font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                Objectif FIRE
+                <ChevronDown className="h-5 w-5 text-muted-foreground transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="mt-4">
+                <FireCard
+                  fireResult={fireResult} fireTarget={fireTarget} onFireTargetChange={setFireTarget}
+                  fireRate={fireRate} onFireRateChange={setFireRate} totalNow={totalNow}
+                />
+              </div>
+            </details>
+          </div>
         </div>
+        )}
       </div>
 
       <AddDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} onAdd={addCagnotte} />

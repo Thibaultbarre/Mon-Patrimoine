@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  type Cagnotte, LIVRET_A, TAUX_PRESETS, ajouterChangement, ajouterReleve, creerReleve, empreinte, finaliser,
-  listeChangements, livretAPerime, modifierChangement, nouveauPlacement, projectCagnotte, relevePrecedent,
-  retirerChangement, totalReleve,
+  type Cagnotte, LIVRET_A, TAUX_PRESETS, ajouterChangement, empreinte, finaliser,
+  listeChangements, livretAPerime, modifierChangement, nouveauPlacement, projectCagnotte,
+  retirerChangement,
 } from "./placements.ts";
 
 const base: Cagnotte = { id: 1, name: "Bourse", montant: 1000, mensuel: 100, taux: 0 };
@@ -56,16 +56,4 @@ test("un nouveau placement sans nom en reçoit un, et un bien reçoit sa mensual
   assert.equal(finaliser(nouveauPlacement(1, "epargne")).name, "Nouveau placement");
   const bien = finaliser({ ...nouveauPlacement(2, "immobilier"), prixBien: 200000, tauxPret: 3 });
   assert.equal(Math.round(bien.mensuel), 1109);
-});
-
-test("relevés : un par mois, triés, le précédent est celui d'avant ce mois", () => {
-  let h = ajouterReleve([], { mois: "2026-12", valeurs: { 1: 10 } });
-  h = ajouterReleve(h, { mois: "2026-11", valeurs: { 1: 5 } });
-  h = ajouterReleve(h, { mois: "2026-12", valeurs: { 1: 20, 2: 7 } });
-  assert.deepEqual(h.map((r) => r.mois), ["2026-11", "2026-12"]);
-  assert.equal(relevePrecedent(h, "2026-12")!.mois, "2026-11");
-  assert.equal(relevePrecedent(h, "2026-11"), null);
-  assert.equal(totalReleve(h[1]), 27);
-  assert.equal(totalReleve(h[1], [2]), 20);
-  assert.deepEqual(creerReleve([base], "2027-01"), { mois: "2027-01", valeurs: { 1: 1000 } });
 });

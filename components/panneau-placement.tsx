@@ -186,8 +186,42 @@ function Changements({ placement, onChange }: { placement: Cagnotte; onChange: (
   );
 }
 
+export const DUREE_PANNEAU = 220; // ms, comme la transition de .panneau dans globals.css
+
+// Cadre du panneau. Il reste en place quand on passe d'un placement à l'autre.
+export function PanneauLateral({ ferme, label, onFermer, children }: { ferme: boolean; label: string; onFermer: () => void; children: React.ReactNode }) {
+  const panneau = useRef<HTMLElement>(null);
+  useEffect(() => { if (!panneau.current?.contains(document.activeElement)) panneau.current?.focus({ preventScroll: true }); }, [label]);
+  return (
+    <aside
+      ref={panneau} tabIndex={-1} data-panneau data-ferme={ferme} aria-label={label}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onFermer(); } }}
+      className="panneau fixed inset-y-0 right-0 z-30 flex w-full flex-col bg-card shadow-[-16px_0_48px_rgba(12,50,71,0.14)] focus:outline-none lg:w-[460px] lg:border-l"
+    >
+      {children}
+    </aside>
+  );
+}
+
+// Projection du placement, avec sa version enregistrée en pointillés
+function MiniCourbe({ apres, avant }: { apres: number[]; avant: number[] | null }) {
+  const tout = avant ? [...apres, ...avant] : apres;
+  const haut = Math.max(1, ...tout), bas = Math.min(0, ...tout);
+  const trace = (pts: number[]) => {
+    const pas = Math.max(1, Math.floor(pts.length / 60));
+    return "M" + pts.map((v, m) => [m, v]).filter(([m]) => m % pas === 0 || m === pts.length - 1)
+      .map(([m, v]) => `${(m / (pts.length - 1) * 400).toFixed(1)} ${(70 - (v - bas) / (haut - bas) * 66).toFixed(1)}`).join(" L");
+  };
+  return (
+    <svg aria-hidden="true" viewBox="0 0 400 72" preserveAspectRatio="none" className="mt-3 block h-[72px] w-full">
+      {avant && <path d={trace(avant)} fill="none" stroke="#FFFFFF" strokeOpacity={0.6} strokeWidth={2} strokeDasharray="5 6" vectorEffect="non-scaling-stroke" />}
+      <path d={trace(apres)} fill="none" stroke="#F7C325" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
 export function PanneauPlacement({
-  placement: p, nouveau, couleur, modifie, years, valeurFin, ecart, interets, demandeAbandon,
+  placement: p, nouveau, couleur, modifie, years, courbe, courbeAvant, interets, demandeAbandon,
   onChange, onType, onFermer, onAbandonner, onRester, onEnregistrer, onSupprimer,
 }: {
   placement: Cagnotte;
@@ -195,8 +229,8 @@ export function PanneauPlacement({
   couleur: string;
   modifie: boolean;
   years: number;
-  valeurFin: (s: Scenario) => number;
-  ecart: number | null;             // différence avec la version enregistrée
+  courbe: (s: Scenario) => number[];   // mois par mois, jusqu'à l'horizon choisi
+  courbeAvant: number[] | null;        // version enregistrée
   interets: boolean;
   demandeAbandon: boolean;
   onChange: (patch: Partial<Cagnotte>) => void;
@@ -210,20 +244,16 @@ export function PanneauPlacement({
   const type = p.type ?? "epargne";
   const [bas, haut] = bornesAuto(p);
   const auto = (n: number) => `Auto : ${n.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}`;
-  const panneau = useRef<HTMLElement>(null);
   const nom = useRef<HTMLInputElement>(null);
-  useEffect(() => { (nouveau ? nom.current : panneau.current)?.focus({ preventScroll: true }); }, [nouveau]);
+  useEffect(() => { if (nouveau) nom.current?.focus({ preventScroll: true }); }, [nouveau]);
+  const valeurFin = (s: Scenario) => courbe(s).at(-1)!;
+  const ecart = courbeAvant && valeurFin("probable") - courbeAvant.at(-1)!;
 
   // Ancien portefeuille saisi en un seul montant, sans le détail des cryptos
   const [montantLibre] = useState(type === "crypto" && !p.holdings?.length && p.montant > 0);
 
   return (
-    <aside
-      ref={panneau} tabIndex={-1} data-panneau aria-label={nouveau ? "Ajouter un placement" : `Modifier ${p.name}`}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onFermer(); } }}
-      className="panneau-entree fixed inset-y-0 right-0 z-30 flex w-full flex-col bg-card shadow-[-16px_0_48px_rgba(12,50,71,0.14)] focus:outline-none lg:w-[460px] lg:border-l"
-    >
-      <form className="flex min-h-0 flex-1 flex-col" onSubmit={(e) => { e.preventDefault(); onEnregistrer(); }}>
+      <form className="panneau-contenu flex min-h-0 flex-1 flex-col" onSubmit={(e) => { e.preventDefault(); onEnregistrer(); }}>
         <div className="flex items-center gap-3 px-6 pb-3 pt-5 sm:px-8">
           <ColorDot color={couleur} onChange={(color) => onChange({ color })} />
           <input
@@ -249,8 +279,9 @@ export function PanneauPlacement({
             <p className="text-sm text-horizon-soft">Ce placement dans {duree(years)}</p>
             <p className="mt-1 text-[2rem] font-semibold leading-tight tracking-tight">{fmtArrondi(valeurFin("probable"))}</p>
             <p className="mt-1 text-sm" aria-live="polite">
-              {ecart === null ? "Il s'ajoutera à ta projection" : Math.abs(ecart) < 50 ? "Change un chiffre pour voir son effet" : `${ecart > 0 ? "+" : "−"} ${fmtArrondi(Math.abs(ecart))} par rapport à avant`}
+              {ecart === null ? "Il s'ajoutera à ta projection" : Math.abs(ecart) < 50 ? "Change un chiffre pour voir son effet" : `${ecart > 0 ? "+" : "−"} ${fmtArrondi(Math.abs(ecart))} par rapport à avant, en pointillés`}
             </p>
+            <MiniCourbe apres={courbe("probable")} avant={modifie ? courbeAvant : null} />
           </div>
 
           {type === "crypto" ? (
@@ -317,6 +348,5 @@ export function PanneauPlacement({
           )}
         </div>
       </form>
-    </aside>
   );
 }

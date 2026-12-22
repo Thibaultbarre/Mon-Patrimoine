@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer } from "recharts";
 import { Plus, Sun, Moon, GripVertical, LogOut } from "lucide-react";
 import { useClerk } from "@clerk/nextjs";
@@ -10,13 +10,12 @@ import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/champs";
 import { FicheImmo } from "@/components/fiche-immo";
 import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
-import { MiseAJour, Parcours } from "@/components/mise-a-jour";
-import { PanneauPlacement } from "@/components/panneau-placement";
+import { DUREE_PANNEAU, PanneauLateral, PanneauPlacement } from "@/components/panneau-placement";
 import { fetchCryptoPrices } from "@/lib/cryptos";
-import { MONTHS_FR, deMois, fmt, fmtShort, fmtTaux, moisSeul, ymLabel } from "@/lib/format";
+import { MONTHS_FR, fmt, fmtShort, fmtTaux } from "@/lib/format";
 import { currentYM, shiftYM } from "@/lib/immobilier";
 import {
-  type Cagnotte, type Releve, type TypePlacement, LIVRET_A, ajouterReleve, creerReleve, empreinte, finaliser,
+  type Cagnotte, type TypePlacement, LIVRET_A, empreinte, finaliser,
   getCurrentMensuel, getCurrentValeur, nouveauPlacement, projectCagnotte, totalCrypto,
 } from "@/lib/placements";
 import { enEurosConstants, estBloque, type Scenario } from "@/lib/scenarios";
@@ -87,12 +86,12 @@ function LogoutButton() {
 
 interface SavedState {
   cagnottes: Cagnotte[]; years: number; nextId: number; dark: boolean;
-  historique: Releve[]; enableInterest: boolean; enableSavings: boolean;
+  enableInterest: boolean; enableSavings: boolean;
 }
 
 const DEFAULT_STATE: SavedState = {
   cagnottes: DEFAULT_CAGNOTTES, years: 20, nextId: 10, dark: false,
-  historique: [], enableInterest: true, enableSavings: true,
+  enableInterest: true, enableSavings: true,
 };
 
 // Empreinte de ce que l'utilisateur a saisi. Les cours crypto n'en font pas partie : leur actualisation
@@ -102,7 +101,7 @@ function saveKey(s: SavedState): string {
     s.cagnottes.map((c) => c.type === "crypto" && c.holdings?.length
       ? { ...c, montant: 0, holdings: c.holdings.map(({ id, quantity }) => ({ id, quantity })) }
       : c),
-    s.years, s.nextId, s.dark, s.historique, s.enableInterest, s.enableSavings,
+    s.years, s.nextId, s.dark, s.enableInterest, s.enableSavings,
   ]);
 }
 
@@ -111,11 +110,12 @@ export default function Dashboard() {
   const [cagnottes, setCagnottes] = useState<Cagnotte[]>(DEFAULT_CAGNOTTES);
   const [years, setYears] = useState(20);
   const [nextId, setNextId] = useState(10);
-  const [historique, setHistorique] = useState<Releve[]>([]);
   // Placement ouvert : le brouillon alimente le graphique, mais rien n'est enregistré avant la validation.
   const [edition, setEdition] = useState<{ original: Cagnotte | null; draft: Cagnotte } | null>(null);
   const [suite, setSuite] = useState<(() => void) | null>(null); // à faire si on abandonne le brouillon
-  const [releveOuvert, setReleveOuvert] = useState(false);
+  const [fermeture, setFermeture] = useState(false); // le panneau glisse vers la sortie, puis le brouillon disparaît
+  const minuterie = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const defilement = useRef(0); // position dans la page avant d'ouvrir une fiche pleine page
   const [dark, setDark] = useState(false);
   const [activeChart, setActiveChart] = useState<"projection" | "mensuel">("projection");
   const [enableInterest, setEnableInterest] = useState(true);
@@ -125,7 +125,7 @@ export default function Dashboard() {
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const current: SavedState = { cagnottes, years, nextId, dark, historique, enableInterest, enableSavings };
+  const current: SavedState = { cagnottes, years, nextId, dark, enableInterest, enableSavings };
   const currentRef = useRef(current);
   currentRef.current = current;
   const savedKeyRef = useRef(saveKey(DEFAULT_STATE)); // dernier état connu de la base
@@ -147,7 +147,6 @@ export default function Dashboard() {
       setYears(next.years);
       setNextId(next.nextId);
       setDark(next.dark);
-      setHistorique(next.historique);
       setEnableInterest(next.enableInterest);
       setEnableSavings(next.enableSavings);
       setLoaded(true);
@@ -200,7 +199,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (loaded) save();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cagnottes, years, nextId, dark, historique, enableInterest, enableSavings, loaded]);
+  }, [cagnottes, years, nextId, dark, enableInterest, enableSavings, loaded]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -342,24 +341,34 @@ export default function Dashboard() {
 
   const mensuelTotal = visibleCagnottes.filter((c) => c.type !== "immobilier").reduce((s, c) => s + getCurrentMensuel(c), 0);
 
-  // Quitte le brouillon, après confirmation s'il contient des modifications
-  function quitterBrouillon(apres: () => void = () => {}) {
-    const action = () => { setEdition(null); setSuite(null); apres(); };
-    if (modifie) setSuite(() => action); else action();
+  const enPageEntiere = (type?: TypePlacement) => type === "immobilier";
+
+  // Laisse le panneau sortir de l'écran avant de retirer le brouillon
+  function fermer() {
+    setSuite(null);
+    if (enPageEntiere(edition?.draft.type)) { setEdition(null); return; }
+    if (minuterie.current) clearTimeout(minuterie.current);
+    setFermeture(true);
+    minuterie.current = setTimeout(() => { setEdition(null); setFermeture(false); }, DUREE_PANNEAU);
   }
 
-  const enPageEntiere = (type?: TypePlacement) => type === "immobilier";
+  // Quitte le brouillon, après confirmation s'il contient des modifications
+  function quitterBrouillon(action: () => void = fermer) {
+    if (modifie && !fermeture) setSuite(() => action); else action();
+  }
 
   function ouvrir(original: Cagnotte | null, draft: Cagnotte) {
     quitterBrouillon(() => {
+      if (minuterie.current) clearTimeout(minuterie.current);
+      setFermeture(false);
+      setSuite(null);
+      if (enPageEntiere(draft.type)) defilement.current = window.scrollY;
       setEdition({ original, draft });
-      const doux = !enPageEntiere(draft.type) && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      window.scrollTo({ top: 0, behavior: doux ? "smooth" : "instant" });
     });
   }
 
   function openEdit(id: number) {
-    if (edition?.draft.id === id) return;
+    if (edition?.draft.id === id && !fermeture) return;
     const c = cagnottes.find((x) => x.id === id);
     if (c) ouvrir(c, c);
   }
@@ -371,7 +380,7 @@ export default function Dashboard() {
       const { name, color } = e.draft;
       return { original: null, draft: { ...nouveauPlacement(e.draft.id, type), name, ...(color && { color }) } };
     });
-    if (enPageEntiere(type)) window.scrollTo({ top: 0, behavior: "instant" });
+    if (enPageEntiere(type)) defilement.current = window.scrollY;
   }
 
   function patchBrouillon(patch: Partial<Cagnotte>) {
@@ -384,24 +393,15 @@ export default function Dashboard() {
     const fini = finaliser(edition.draft);
     setCagnottes((prev) => prev.some((c) => c.id === fini.id) ? prev.map((c) => (c.id === fini.id ? fini : c)) : [...prev, fini]);
     if (!edition.original) setNextId((n) => Math.max(n, fini.id + 1));
-    setEdition(null);
-    setSuite(null);
+    setEdition({ original: fini, draft: fini });
+    fermer();
   }
 
   function supprimerBrouillon() {
     if (!edition) return;
     const { id } = edition.draft;
     setCagnottes((prev) => prev.filter((c) => c.id !== id));
-    setEdition(null);
-    setSuite(null);
-  }
-
-  function enregistrerReleve(montants: Record<number, number>, mois: string) {
-    const aJour = cagnottes.map((c) => (c.id in montants ? { ...c, montant: montants[c.id] } : c));
-    setCagnottes(aJour);
-    setHistorique((h) => ajouterReleve(h, creerReleve(aJour, mois)));
-    setReleveOuvert(false);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    fermer();
   }
 
   // Prévient avant de fermer l'onglet avec des modifications en cours
@@ -421,6 +421,14 @@ export default function Dashboard() {
 
   const ficheOuverte = !!edition && enPageEntiere(edition.draft.type);
   const panneauOuvert = !!edition && !ficheOuverte;
+
+  // La fiche s'ouvre en haut ; en revenant, on retrouve la page là où on l'avait laissée
+  const ficheAvant = useRef(false);
+  useLayoutEffect(() => {
+    if (ficheOuverte !== ficheAvant.current) window.scrollTo({ top: ficheOuverte ? 0 : defilement.current, behavior: "instant" });
+    ficheAvant.current = ficheOuverte;
+  }, [ficheOuverte]);
+
   const communs = edition && {
     nouveau: !edition.original, modifie, years, demandeAbandon: suite !== null,
     onChange: patchBrouillon, onFermer: () => quitterBrouillon(),
@@ -428,9 +436,7 @@ export default function Dashboard() {
     onEnregistrer: enregistrerBrouillon,
     onSupprimer: edition.original && cagnottes.length > 1 ? supprimerBrouillon : undefined,
   };
-  const finDe = (c: Cagnotte, scenario: Scenario) => unite(projectCagnotte(c, years, { ...opts, scenario })[years * 12], years * 12);
-  const ym = currentYM();
-  const moisAJour = historique.some((r) => r.mois === ym);
+  const courbeDe = (c: Cagnotte, scenario: Scenario) => projectCagnotte(c, years, { ...opts, scenario }).map(unite);
   const masques = affichees.filter((c) => c.visible === false);
 
   const segment = (actif: boolean) =>
@@ -440,21 +446,21 @@ export default function Dashboard() {
     <p role="status" className="mb-5 rounded-xl bg-brand px-4 py-3 text-sm font-medium text-brand-foreground">{syncMessage}</p>
   );
 
-  if (ficheOuverte || releveOuvert) {
+  if (ficheOuverte) {
     return (
       <div className="min-h-screen bg-background px-4 py-5 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-[1280px]">
           {message}
-          {ficheOuverte
-            ? <FicheImmo key={edition!.draft.id} bien={edition!.draft} constants={constants} unite={unite} {...communs!} />
-            : <MiseAJour cagnottes={cagnottes} historique={historique} couleur={getColor} onFermer={() => setReleveOuvert(false)} onEnregistrer={enregistrerReleve} />}
+          <div className="fiche-entree">
+            <FicheImmo key={edition!.draft.id} bien={edition!.draft} constants={constants} unite={unite} {...communs!} />
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className={`min-h-screen bg-background px-4 py-5 transition-[padding] duration-300 motion-reduce:transition-none sm:px-6 lg:px-8 ${panneauOuvert ? "lg:pr-[492px]" : ""}`}>
+    <div className="min-h-screen bg-background px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1280px]">
 
         <header className="mb-5 flex items-center justify-between">
@@ -471,7 +477,7 @@ export default function Dashboard() {
 
         {loaded ? (
           <Horizon
-            points={points} compact={panneauOuvert}
+            points={points}
             disponible={visibleCagnottes.reduce((t, c) => t + (estBloque(c) ? 0 : getCurrentValeur(c)), 0)}
             bloque={visibleCagnottes.reduce((t, c) => t + (estBloque(c) ? getCurrentValeur(c) : 0), 0)}
             masques={masques.map((c) => `${c.name} (${fmt(getCurrentValeur(c))})`)}
@@ -487,7 +493,7 @@ export default function Dashboard() {
         )}
 
         {loaded && (
-        <div className={`mt-10 grid grid-cols-1 gap-x-12 gap-y-12 ${panneauOuvert ? "min-[1700px]:grid-cols-[380px_minmax(0,1fr)]" : "lg:grid-cols-[380px_minmax(0,1fr)]"}`}>
+        <div className="mt-10 grid grid-cols-1 gap-x-12 gap-y-12 lg:grid-cols-[380px_minmax(0,1fr)]">
 
           <section aria-labelledby="titre-placements">
             <div className="mb-2 flex items-center justify-between">
@@ -496,26 +502,12 @@ export default function Dashboard() {
                 <Plus className="h-4 w-4" />Ajouter
               </Button>
             </div>
-            {!edition && (
-              <button
-                type="button" onClick={() => { setReleveOuvert(true); window.scrollTo({ top: 0, behavior: "instant" }); }}
-                className="mb-2 flex w-full items-center justify-between gap-4 rounded-2xl bg-card px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span>
-                  <span className="block font-semibold">Mise à jour {deMois(ym)}</span>
-                  <span className="block text-sm text-muted-foreground">
-                    {moisAJour ? `C'est fait, tu peux corriger ${moisSeul(ym)}` : "Recopie tes soldes, tout sur un écran"}
-                  </span>
-                </span>
-                <span className="text-sm font-semibold">{moisAJour ? "Corriger" : "Commencer"}</span>
-              </button>
-            )}
             <ul className="divide-y">
               {affichees.map((c, i) => {
                 const color = getColor(c, i);
                 const isVisible = c.visible !== false;
                 const valeur = getCurrentValeur(c);
-                const enCours = edition?.draft.id === c.id;
+                const enCours = edition?.draft.id === c.id && !fermeture;
                 const isOver = dragOverIdx === i && dragIdx !== i;
                 return (
                   <li
@@ -535,7 +527,7 @@ export default function Dashboard() {
                       dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null);
                     }}
                     onDragEnd={() => { dragSrcRef.current = null; setDragIdx(null); setDragOverIdx(null); }}
-                    className={`group flex select-none items-center gap-3 py-3.5 ${dragIdx === i ? "opacity-40" : ""} ${isOver ? "bg-accent" : ""} ${enCours ? "-mx-3 rounded-2xl bg-card px-3" : ""}`}
+                    className={`group flex select-none items-center gap-3 py-3.5 ${dragIdx === i ? "opacity-40" : ""} ${isOver ? "bg-accent" : ""} ${enCours ? "-mx-3 rounded-2xl bg-card px-3" : ""} transition-colors duration-200`}
                   >
                     <GripVertical className="-ml-1 h-4 w-4 flex-shrink-0 cursor-grab text-muted-foreground/60 active:cursor-grabbing" />
                     <ColorDot color={color} onChange={(newColor) => modifierDirect(c.id, { color: newColor })} />
@@ -650,28 +642,21 @@ export default function Dashboard() {
               </div>
             </section>
 
-            {historique.length > 1 && (
-              <section aria-labelledby="titre-parcours">
-                <h2 id="titre-parcours" className="text-lg font-semibold tracking-tight">Ton vrai parcours</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {`Ton net relevé chaque mois, depuis ${ymLabel(historique[0].mois)}`}
-                </p>
-                <div className="mt-4"><Parcours historique={historique} masques={masques.map((c) => c.id)} clair /></div>
-              </section>
-            )}
           </div>
         </div>
         )}
       </div>
 
       {panneauOuvert && (
-        <PanneauPlacement
-          key={`${edition!.draft.id}-${edition!.draft.type ?? "epargne"}`}
-          placement={edition!.draft} couleur={getColor(edition!.draft, affichees.findIndex((c) => c.id === edition!.draft.id))}
-          valeurFin={(scenario) => finDe(edition!.draft, scenario)}
-          ecart={edition!.original && finDe(edition!.draft, "probable") - finDe(edition!.original, "probable")}
-          interets={enableInterest} onType={changerType} {...communs!}
-        />
+        <PanneauLateral ferme={fermeture} label={edition!.original ? `Modifier ${edition!.original.name}` : "Ajouter un placement"} onFermer={() => quitterBrouillon()}>
+          <PanneauPlacement
+            key={`${edition!.draft.id}-${edition!.draft.type ?? "epargne"}`}
+            placement={edition!.draft} couleur={getColor(edition!.draft, affichees.findIndex((c) => c.id === edition!.draft.id))}
+            courbe={(scenario) => courbeDe(edition!.draft, scenario)}
+            courbeAvant={edition!.original && courbeDe(edition!.original, "probable")}
+            interets={enableInterest} onType={changerType} {...communs!}
+          />
+        </PanneauLateral>
       )}
     </div>
   );

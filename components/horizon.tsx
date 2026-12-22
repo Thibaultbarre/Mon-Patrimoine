@@ -47,11 +47,10 @@ function Infobulle({ active, payload }: any) {
 }
 
 export function Horizon({
-  points, compact, disponible, bloque, masques, years, maxYears, onYears, anneeDepart,
+  points, disponible, bloque, masques, years, maxYears, onYears, anneeDepart,
   constants, onConstants, interets, onInterets, versements, onVersements,
 }: {
   points: PointHorizon[];
-  compact?: boolean;   // à côté du panneau de modification
   disponible: number;
   bloque: number;
   masques: string[];
@@ -78,7 +77,7 @@ export function Horizon({
       <div className="grid gap-x-10 gap-y-8 px-6 pt-8 sm:grid-cols-2 sm:px-10 sm:pt-10">
         <div>
           <p className="text-base font-medium text-horizon-soft">Aujourd&apos;hui, net de dettes</p>
-          <p className={`chiffre mt-2 ${compact ? "chiffre-compact" : ""}`}>{fmtExact(points[0].probable)}</p>
+          <p className="chiffre mt-2">{fmtExact(points[0].probable)}</p>
           <p className="mt-3 text-sm text-horizon-soft">
             <span className="font-semibold text-white">{fmtExact(disponible)}</span> disponibles,{" "}
             <span className="font-semibold text-white">{fmtExact(bloque)}</span> bloqués
@@ -91,7 +90,7 @@ export function Horizon({
           <p className="text-base font-medium text-horizon-soft">
             Dans {duree}, en {anneeFin}
           </p>
-          <p className={`chiffre mt-2 ${compact ? "chiffre-compact" : ""}`}>{fmtArrondi(fin.probable)}</p>
+          <p className="chiffre mt-2">{fmtArrondi(fin.probable)}</p>
           <p className="mt-3 text-sm text-horizon-soft">
             {fin.optimiste - fin.prudent < 1 ? "Sans rendement, il n'y a pas de fourchette" : (
               <>
@@ -103,7 +102,7 @@ export function Horizon({
         </div>
       </div>
 
-      <div className={`horizon-reveal mt-6 ${compact ? "h-[200px]" : "h-[260px] sm:h-[320px]"}`}>
+      <div className="horizon-reveal mt-6 h-[260px] sm:h-[320px]">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 28, right: 0, left: 0, bottom: 0 }}>
             <XAxis
@@ -149,9 +148,6 @@ export function Horizon({
           ))}
         </div>
 
-        {compact ? fin.avant !== undefined && (
-          <p className="mt-3 text-sm text-horizon-soft">En pointillés, ta projection avant ces modifications</p>
-        ) : (<>
         <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-4 text-sm">
           {([["Tenir compte de l'inflation", constants, onConstants], ["Intérêts composés", interets, onInterets], ["Épargne mensuelle", versements, onVersements]] as const).map(([nom, v, on]) => (
             <div key={nom} className="flex items-center gap-2.5">
@@ -170,7 +166,6 @@ export function Horizon({
           <br />
           Les impôts et les frais de vente ne sont pas encore retirés.
         </p>
-        </>)}
       </div>
     </section>
   );

@@ -1,4 +1,4 @@
-// Placements : types, projections, changements prévus et relevés mensuels.
+// Placements : types, projections, changements prévus.
 
 import { type BienImmo, computeMensualite, capitalEmprunte, currentYM, estImmoComplet, projectImmobilier, shiftYM } from "./immobilier.ts";
 import { type Scenario, tauxScenario } from "./scenarios.ts";
@@ -174,29 +174,4 @@ export function modifierChangement(p: Plan, genre: GenreChangement, index: numbe
 
 export function retirerChangement(p: Plan, genre: GenreChangement, index: number): Plan {
   return { [champ(genre)]: (p[champ(genre)] ?? []).filter((_, i) => i !== index) };
-}
-
-// --- Relevés mensuels ---
-
-export interface Releve {
-  mois: string;                       // "YYYY-MM"
-  valeurs: Record<string, number>;    // valeur nette par identifiant de placement
-}
-
-// Un seul relevé par mois : le refaire remplace le précédent
-export function ajouterReleve(historique: Releve[], releve: Releve): Releve[] {
-  return [...historique.filter((r) => r.mois !== releve.mois), releve].sort((a, b) => a.mois.localeCompare(b.mois));
-}
-
-export function creerReleve(cagnottes: Cagnotte[], mois: string = currentYM()): Releve {
-  return { mois, valeurs: Object.fromEntries(cagnottes.map((c) => [String(c.id), Math.round(getCurrentValeur(c))])) };
-}
-
-export function relevePrecedent(historique: Releve[], mois: string = currentYM()): Releve | null {
-  return historique.filter((r) => r.mois < mois).at(-1) ?? null;
-}
-
-// Un placement masqué ne compte pas, un placement supprimé depuis compte encore pour ses mois passés
-export function totalReleve(r: Releve, masques: number[] = []): number {
-  return Object.entries(r.valeurs).reduce((s, [id, v]) => s + (masques.includes(Number(id)) ? 0 : v), 0);
 }

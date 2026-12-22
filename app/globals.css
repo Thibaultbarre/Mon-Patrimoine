@@ -93,6 +93,10 @@
     white-space: nowrap;
   }
 
+  .chiffre-compact {
+    font-size: clamp(2.25rem, 3.4vw, 3.5rem);
+  }
+
   /* Au chargement, l'horizon s'ouvre une fois de gauche à droite */
   .horizon-reveal {
     animation: horizon-reveal 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -101,7 +105,19 @@
     from { clip-path: inset(0 100% 0 0); }
     to { clip-path: inset(0 0 0 0); }
   }
+
+  .panneau-entree {
+    animation: panneau-entree 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  @keyframes panneau-entree {
+    from { transform: translateX(48px); opacity: 0; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .horizon-reveal { animation: none; }
+    .horizon-reveal, .panneau-entree { animation: none; }
+  }
+
+  /* Sur petit écran le panneau couvre tout : la page derrière ne défile plus */
+  @media (max-width: 1023px) {
+    body:has([data-panneau]) { overflow: hidden; }
   }
 }

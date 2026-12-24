@@ -9,6 +9,10 @@ export const POPULAR_CRYPTOS = [
   { id: "polkadot",     name: "Polkadot",     symbol: "DOT",  image: "https://assets.coingecko.com/coins/images/12171/thumb/polkadot.png" },
   { id: "chainlink",    name: "Chainlink",    symbol: "LINK", image: "https://assets.coingecko.com/coins/images/877/thumb/chainlink-new-logo.png" },
   { id: "uniswap",      name: "Uniswap",      symbol: "UNI",  image: "https://assets.coingecko.com/coins/images/12504/thumb/uni.jpg" },
+  { id: "dogecoin",     name: "Dogecoin",     symbol: "DOGE", image: "https://coin-images.coingecko.com/coins/images/5/large/dogecoin.png" },
+  { id: "shiba-inu",    name: "Shiba Inu",    symbol: "SHIB", image: "https://coin-images.coingecko.com/coins/images/11939/large/shiba.png" },
+  { id: "cosmos",       name: "Cosmos",       symbol: "ATOM", image: "https://coin-images.coingecko.com/coins/images/1481/large/cosmos_hub.png" },
+  { id: "tron",         name: "Tron",         symbol: "TRX", image: "https://coin-images.coingecko.com/coins/images/1094/large/photo_2026-04-13_09-59-16.png" },
   { id: "connect-token-wct", name: "WalletConnect", symbol: "WCT", image: "/wct.png" },
 ];
 

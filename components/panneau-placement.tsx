@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { BarreAbandon, BoutonSupprimer, Champ, ColorDot, GrandMontant, MoisField, NumberInput, OptionalNumberInput, TauxField } from "@/components/champs";
 import { fmtArrondi } from "@/components/horizon";
 import { POPULAR_CRYPTOS, fetchCryptoPrices } from "@/lib/cryptos";
+import { ETFS, type Titre, appliquerCours, fetchCours, nomEtf, totalTitres } from "@/lib/etf";
 import { duree, fmt, fmtTaux, ymLabel } from "@/lib/format";
 import { currentYM, shiftYM } from "@/lib/immobilier";
 import {
@@ -95,6 +96,79 @@ function Cryptos({ holdings, onChange }: { holdings: CryptoHolding[]; onChange: 
       >
         + Ajouter une crypto
       </button>
+    </section>
+  );
+}
+
+const LIEN = "min-h-10 rounded text-sm font-semibold text-accent-strong hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-ring";
+
+function Etfs({ titres, onChange }: { titres: Titre[]; onChange: (t: Titre[]) => void }) {
+  const [etat, setEtat] = useState<"" | "chargement" | "erreur">("");
+  const ref = useRef({ titres, onChange });
+  ref.current = { titres, onChange };
+
+  // Va chercher le cours des ETF qui n'en ont pas encore
+  const manquants = [...new Set(titres.filter((t) => t.prix === undefined).map((t) => t.symbole))].join(",");
+  useEffect(() => {
+    if (!manquants) { setEtat(""); return; }
+    let actif = true;
+    setEtat("chargement");
+    fetchCours(manquants.split(","))
+      .then((cours) => {
+        if (!actif) return;
+        ref.current.onChange(appliquerCours(ref.current.titres, cours));
+        setEtat(manquants.split(",").every((s) => cours[s]) ? "" : "erreur");
+      })
+      .catch(() => actif && setEtat("erreur"));
+    return () => { actif = false; };
+  }, [manquants]);
+
+  const modifier = (i: number, patch: Partial<Titre>) => onChange(titres.map((t, k) => (k === i ? { ...t, ...patch } : t)));
+  const total = totalTitres(titres);
+  const dates = titres.flatMap((t) => t.prixLe ?? []);
+
+  return (
+    <section>
+      <div className="flex items-baseline justify-between">
+        <h3 className="font-semibold">Mes ETF</h3>
+        <span className="flex items-center gap-2 text-xl font-semibold">
+          {etat === "chargement" && <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Chargement des cours" />}
+          {total === null ? "—" : fmt(total)}
+        </span>
+      </div>
+      <ul className="mt-2 divide-y">
+        {titres.map((t, i) => (
+          <li key={i} className="flex items-center gap-2 py-3">
+            <div className="relative min-w-0 flex-1">
+              <select
+                aria-label="ETF" value={t.symbole}
+                onChange={(e) => modifier(i, { symbole: e.target.value, prix: undefined, prixLe: undefined })}
+                className="h-10 w-full appearance-none truncate rounded-[10px] border border-input bg-background pl-3 pr-8 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {!ETFS.some((e) => e.symbole === t.symbole) && <option value={t.symbole}>{t.symbole}</option>}
+                {ETFS.map((e) => <option key={e.symbole} value={e.symbole}>{e.nom}</option>)}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-3 h-4 w-4 text-muted-foreground" />
+            </div>
+            <NumberInput aria-label={`Nombre de parts de ${nomEtf(t.symbole)}`} value={t.quantite} min={0} step="any" className="w-20 flex-shrink-0 text-right" onChange={(v) => modifier(i, { quantite: v })} />
+            <span className="w-[72px] flex-shrink-0 text-right text-sm text-muted-foreground">
+              {t.prix !== undefined && t.quantite > 0 ? fmt(t.quantite * t.prix) : "—"}
+            </span>
+            <button
+              type="button" aria-label={`Retirer ${nomEtf(t.symbole)}`} onClick={() => onChange(titres.filter((_, k) => k !== i))}
+              className="-mr-2 flex h-10 w-9 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-negative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => onChange([...titres, { symbole: ETFS[0].symbole, quantite: 0 }])} className={LIEN}>+ Ajouter un ETF</button>
+      <p className="text-sm text-muted-foreground" aria-live="polite">
+        {etat === "erreur"
+          ? "Un cours n'a pas pu être récupéré. L'ancien montant est gardé."
+          : dates.length > 0 && `Cours du ${new Date(Math.min(...dates)).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}`}
+      </p>
     </section>
   );
 }
@@ -290,10 +364,18 @@ export function PanneauPlacement({
               {montantLibre && !p.holdings?.length && <GrandMontant label="Montant total, sans détail" value={p.montant} onChange={(montant) => onChange({ montant })} />}
               <GrandMontant label="J'ajoute chaque mois" value={p.mensuel} onChange={(mensuel) => onChange({ mensuel })} />
             </>
-          ) : (
-            <div className="grid grid-cols-2 gap-5">
-              <GrandMontant label="J'ai aujourd'hui" value={p.montant} onChange={(montant) => onChange({ montant })} />
+          ) : p.titres?.length ? (
+            <>
+              <Etfs titres={p.titres} onChange={(titres) => onChange({ titres, montant: totalTitres(titres) ?? p.montant })} />
               <GrandMontant label="J'ajoute chaque mois" value={p.mensuel} onChange={(mensuel) => onChange({ mensuel })} />
+            </>
+          ) : (
+            <div>
+              <div className="grid grid-cols-2 gap-5">
+                <GrandMontant label="J'ai aujourd'hui" value={p.montant} onChange={(montant) => onChange({ montant })} />
+                <GrandMontant label="J'ajoute chaque mois" value={p.mensuel} onChange={(mensuel) => onChange({ mensuel })} />
+              </div>
+              <button type="button" onClick={() => onChange({ titres: [{ symbole: ETFS[0].symbole, quantite: 0 }] })} className={`mt-3 ${LIEN}`}>Suivre le cours d&apos;un ETF</button>
             </div>
           )}
 

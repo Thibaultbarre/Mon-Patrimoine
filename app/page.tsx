@@ -12,6 +12,7 @@ import { FicheImmo } from "@/components/fiche-immo";
 import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
 import { DUREE_PANNEAU, PanneauLateral, PanneauPlacement } from "@/components/panneau-placement";
 import { fetchCryptoPrices } from "@/lib/cryptos";
+import { appliquerCours, fetchCours, totalTitres } from "@/lib/etf";
 import { MONTHS_FR, fmt, fmtShort, fmtTaux } from "@/lib/format";
 import { currentYM, shiftYM } from "@/lib/immobilier";
 import {
@@ -94,13 +95,15 @@ const DEFAULT_STATE: SavedState = {
   enableInterest: true, enableSavings: true,
 };
 
-// Empreinte de ce que l'utilisateur a saisi. Les cours crypto n'en font pas partie : leur actualisation
+// Empreinte de ce que l'utilisateur a saisi. Les cours (crypto, ETF) n'en font pas partie : leur actualisation
 // automatique ne doit pas déclencher d'enregistrement.
 function saveKey(s: SavedState): string {
   return JSON.stringify([
     s.cagnottes.map((c) => c.type === "crypto" && c.holdings?.length
       ? { ...c, montant: 0, holdings: c.holdings.map(({ id, quantity }) => ({ id, quantity })) }
-      : c),
+      : c.titres?.length
+        ? { ...c, montant: 0, titres: c.titres.map(({ symbole, quantite }) => ({ symbole, quantite })) }
+        : c),
     s.years, s.nextId, s.dark, s.enableInterest, s.enableSavings,
   ]);
 }
@@ -234,6 +237,28 @@ export default function Dashboard() {
     }
     refreshCrypto();
     const id = setInterval(refreshCrypto, 60_000);
+    return () => clearInterval(id);
+  }, [loaded]);
+
+  // Cours des ETF : au chargement, puis toutes les 5 minutes
+  useEffect(() => {
+    if (!loaded) return;
+    async function refreshEtf() {
+      const symboles = [...new Set(cagnottesRef.current.flatMap((c) => (c.titres ?? []).map((t) => t.symbole)))];
+      if (!symboles.length) return;
+      try {
+        const cours = await fetchCours(symboles);
+        const actualiser = (c: Cagnotte): Cagnotte => {
+          if (!c.titres?.length) return c;
+          const titres = appliquerCours(c.titres, cours);
+          return { ...c, titres, montant: totalTitres(titres) ?? c.montant };
+        };
+        setCagnottes((prev) => prev.map(actualiser));
+        setEdition((e) => e && { original: e.original && actualiser(e.original), draft: actualiser(e.draft) });
+      } catch {}
+    }
+    refreshEtf();
+    const id = setInterval(refreshEtf, 300_000);
     return () => clearInterval(id);
   }, [loaded]);
 

@@ -1,6 +1,7 @@
 // Placements : types, projections, changements prévus.
 
 import { type BienImmo, computeMensualite, capitalEmprunte, currentYM, estImmoComplet, projectImmobilier, shiftYM } from "./immobilier.ts";
+import { type Titre } from "./etf.ts";
 import { type Scenario, tauxScenario } from "./scenarios.ts";
 
 export interface CryptoHolding {
@@ -38,6 +39,7 @@ export interface Cagnotte extends BienImmo {
   tauxPrudent?: number;    // fourchette, automatique si absente
   tauxOptimiste?: number;
   holdings?: CryptoHolding[];
+  titres?: Titre[];        // ETF suivis au cours du marché : `montant` en découle
   mensuelSchedule?: MensuelSchedule[];
   apports?: Apport[];
   color?: string;
@@ -89,15 +91,18 @@ export function finaliser(c: Cagnotte): Cagnotte {
   if (estImmoComplet(c)) fini.mensuel = computeMensualite(capitalEmprunte(c), c.tauxPret!, c.dureePret! * 12);
   if (!fini.mensuelSchedule?.length) delete fini.mensuelSchedule;
   if (!fini.apports?.length) delete fini.apports;
+  if (!fini.titres?.length) delete fini.titres;
   return fini;
 }
 
-// Empreinte d'un placement sans les cours crypto, qui changent tout seuls
+// Empreinte d'un placement sans les cours (crypto, ETF), qui changent tout seuls
 export function empreinte(c: Cagnotte): string {
-  const { holdings, montant, ...reste } = c;
+  const { holdings, titres, montant, ...reste } = c;
   const saisi = holdings?.length
     ? { ...reste, holdings: holdings.map(({ id, quantity }) => ({ id, quantity })) }
-    : { ...reste, montant };
+    : titres?.length
+      ? { ...reste, titres: titres.map(({ symbole, quantite }) => ({ symbole, quantite })) }
+      : { ...reste, montant };
   return JSON.stringify(Object.entries(saisi)
     .filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))
     .sort(([a], [b]) => a.localeCompare(b)));

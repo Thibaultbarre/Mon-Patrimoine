@@ -11,6 +11,8 @@ import { ColorDot } from "@/components/champs";
 import { ChargementHorizon, ChargementPlacements } from "@/components/chargement";
 import { FicheImmo } from "@/components/fiche-immo";
 import { GrapheTactile } from "@/components/graphe-tactile";
+import { Retraite, type RevenuRetraite } from "@/components/retraite";
+import { AGES_RETRAITE, apportsApres, estPlacable, loyerNet, moisAvantAge } from "@/lib/retraite";
 import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
 import { DUREE_PANNEAU, PanneauLateral, PanneauPlacement } from "@/components/panneau-placement";
 import { RECORD_BTC, fetchCryptoPrices } from "@/lib/cryptos";
@@ -91,12 +93,14 @@ interface SavedState {
   cagnottes: Cagnotte[]; years: number; nextId: number; dark: boolean;
   enableInterest: boolean; enableSavings: boolean;
   constants: boolean; btcRecord: boolean; activeChart: "projection" | "mensuel";
+  naissance: string; ageRetraite: number; retrait: number;
 }
 
 const DEFAULT_STATE: SavedState = {
   cagnottes: DEFAULT_CAGNOTTES, years: 20, nextId: 10, dark: false,
   enableInterest: true, enableSavings: true,
   constants: true, btcRecord: false, activeChart: "projection",
+  naissance: "", ageRetraite: 65, retrait: 4,
 };
 
 // Empreinte de ce que l'utilisateur a saisi. Les cours (crypto, ETF) n'en font pas partie : leur actualisation
@@ -110,6 +114,7 @@ function saveKey(s: SavedState): string {
         : c),
     s.years, s.nextId, s.dark, s.enableInterest, s.enableSavings,
     s.constants, s.btcRecord, s.activeChart,
+    s.naissance, s.ageRetraite, s.retrait,
   ]);
 }
 
@@ -130,12 +135,15 @@ export default function Dashboard() {
   const [enableSavings, setEnableSavings] = useState(true);
   const [constants, setConstants] = useState(true);
   const [btcRecord, setBtcRecord] = useState(false);
+  const [naissance, setNaissance] = useState("");
+  const [ageRetraite, setAgeRetraite] = useState(65);
+  const [retrait, setRetrait] = useState(4);
   const dragSrcRef = useRef<number | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const current: SavedState = { cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart };
+  const current: SavedState = { cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart, naissance, ageRetraite, retrait };
   const currentRef = useRef(current);
   currentRef.current = current;
   const savedKeyRef = useRef(saveKey(DEFAULT_STATE)); // dernier état connu de la base
@@ -162,6 +170,9 @@ export default function Dashboard() {
       setConstants(next.constants);
       setBtcRecord(next.btcRecord);
       setActiveChart(next.activeChart);
+      setNaissance(next.naissance);
+      setAgeRetraite(next.ageRetraite);
+      setRetrait(next.retrait);
       setLoaded(true);
       return true;
     } catch {
@@ -212,7 +223,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (loaded) save();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart, loaded]);
+  }, [cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart, naissance, ageRetraite, retrait, loaded]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -298,7 +309,10 @@ export default function Dashboard() {
   const unite = (n: number, m: number) => (constants ? enEurosConstants(n, m) : n);
 
   // Projections de chaque placement visible, dans les trois scénarios, jusqu'à la plus lointaine étape affichée
-  const horizonMax = Math.max(years, ETAPES[ETAPES.length - 1]);
+  const horizonMax = Math.max(
+    years, ETAPES[ETAPES.length - 1],
+    naissance ? Math.ceil(moisAvantAge(naissance, AGES_RETRAITE[AGES_RETRAITE.length - 1]) / 12) : 0,
+  );
   const opts = { noInterest: !enableInterest, noSavings: !enableSavings };
   const projections = useMemo(() => {
     return visibleCagnottes.map((c) => ({
@@ -313,6 +327,24 @@ export default function Dashboard() {
   function totalA(m: number, scenario: Scenario, filtre: (c: Cagnotte) => boolean = () => true): number {
     return unite(projections.reduce((s, p) => s + (filtre(p.c) ? p[scenario][m] : 0), 0), m);
   }
+  // Revenu mensuel tiré du capital à chaque âge de départ
+  const revenusRetraite: RevenuRetraite[] = !naissance ? [] : AGES_RETRAITE.map((age) => {
+    const m = moisAvantAge(naissance, age);
+    const date = shiftYM(currentYM(), m);
+    // Un loyer suit à peu près l'inflation : son montant actuel est déjà en euros d'aujourd'hui
+    const hausse = constants ? 1 : 1 / enEurosConstants(1, m);
+    const loyers = visibleCagnottes.flatMap((c) => {
+      const net = loyerNet(c, date);
+      return net === null ? [] : [{ nom: c.name, montant: net * hausse }];
+    });
+    const loyer = loyers.reduce((t, l) => t + l.montant, 0);
+    const parMois = (s: Scenario) => Math.max(0, totalA(m, s, estPlacable)) * retrait / 1200;
+    return {
+      age, annee: Number(date.slice(0, 4)), capital: totalA(m, "probable", estPlacable), retrait: parMois("probable"), loyers,
+      prudent: parMois("prudent") + loyer, probable: parMois("probable") + loyer, optimiste: parMois("optimiste") + loyer,
+      apres: apportsApres(visibleCagnottes, date),
+    };
+  });
   // Projection sans le brouillon, pour montrer l'effet des modifications
   const avant = useMemo(() => {
     if (!edition || !modifie || edition.draft.visible === false) return null;
@@ -631,6 +663,11 @@ export default function Dashboard() {
                 </table>
               </div>
             </section>
+
+            <Retraite
+              naissance={naissance} onNaissance={setNaissance} revenus={revenusRetraite}
+              age={ageRetraite} onAge={setAgeRetraite} taux={retrait} onTaux={setRetrait} constants={constants}
+            />
 
             <section aria-labelledby="titre-detail">
               <div className="flex flex-wrap items-center justify-between gap-3">

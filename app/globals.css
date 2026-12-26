@@ -102,6 +102,31 @@
     to { clip-path: inset(0 0 0 0); }
   }
 
+  /* Écran d'attente : une comète suit la courbe, un reflet passe en même temps sur les chiffres à venir */
+  .attente-comete {
+    -webkit-mask: linear-gradient(90deg, transparent 0 30%, #000 49.6%, transparent 50%) 100% 0 / 200% 100% no-repeat;
+    mask: linear-gradient(90deg, transparent 0 30%, #000 49.6%, transparent 50%) 100% 0 / 200% 100% no-repeat;
+    animation: attente-comete 1.9s cubic-bezier(0.45, 0.05, 0.4, 1) infinite;
+  }
+  @keyframes attente-comete {
+    from { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+    to { -webkit-mask-position: -40% 0; mask-position: -40% 0; }
+  }
+  .attente-reflet {
+    background-image: linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 0.2) 50%, transparent 65%);
+    background-size: 250% 100%;
+    background-repeat: no-repeat;
+    animation: attente-reflet 1.9s ease-in-out infinite;
+  }
+  @keyframes attente-reflet {
+    from { background-position: 130% 0; }
+    to { background-position: -30% 0; }
+  }
+  .attente-aire { opacity: 0.12; animation: attente-souffle 1.9s ease-in-out infinite; }
+  .attente-ligne { animation: attente-souffle-ligne 1.9s ease-in-out infinite; }
+  @keyframes attente-souffle { 50% { opacity: 0.24; } }
+  @keyframes attente-souffle-ligne { 50% { opacity: 0.5; } }
+
   /* Le panneau glisse par-dessus la page, qui ne bouge pas */
   .panneau {
     animation: panneau-entree 0.32s cubic-bezier(0.22, 1, 0.36, 1);
@@ -125,7 +150,9 @@
     from { opacity: 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .horizon-reveal, .panneau, .fiche-entree, .panneau-contenu { animation: none; }
+    .horizon-reveal, .panneau, .fiche-entree, .panneau-contenu,
+    .attente-comete, .attente-reflet, .attente-aire, .attente-ligne { animation: none; }
+    .attente-comete { -webkit-mask: none; mask: none; }
     .panneau { transition: none; }
   }
 

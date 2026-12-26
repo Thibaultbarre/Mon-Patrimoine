@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { ColorDot } from "@/components/champs";
+import { ChargementHorizon, ChargementPlacements } from "@/components/chargement";
 import { FicheImmo } from "@/components/fiche-immo";
+import { GrapheTactile } from "@/components/graphe-tactile";
 import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
 import { DUREE_PANNEAU, PanneauLateral, PanneauPlacement } from "@/components/panneau-placement";
 import { RECORD_BTC, fetchCryptoPrices } from "@/lib/cryptos";
@@ -88,11 +90,13 @@ function LogoutButton() {
 interface SavedState {
   cagnottes: Cagnotte[]; years: number; nextId: number; dark: boolean;
   enableInterest: boolean; enableSavings: boolean;
+  constants: boolean; btcRecord: boolean; activeChart: "projection" | "mensuel";
 }
 
 const DEFAULT_STATE: SavedState = {
   cagnottes: DEFAULT_CAGNOTTES, years: 20, nextId: 10, dark: false,
   enableInterest: true, enableSavings: true,
+  constants: true, btcRecord: false, activeChart: "projection",
 };
 
 // Empreinte de ce que l'utilisateur a saisi. Les cours (crypto, ETF) n'en font pas partie : leur actualisation
@@ -105,6 +109,7 @@ function saveKey(s: SavedState): string {
         ? { ...c, montant: 0, titres: c.titres.map(({ symbole, quantite }) => ({ symbole, quantite })) }
         : c),
     s.years, s.nextId, s.dark, s.enableInterest, s.enableSavings,
+    s.constants, s.btcRecord, s.activeChart,
   ]);
 }
 
@@ -123,12 +128,14 @@ export default function Dashboard() {
   const [activeChart, setActiveChart] = useState<"projection" | "mensuel">("projection");
   const [enableInterest, setEnableInterest] = useState(true);
   const [enableSavings, setEnableSavings] = useState(true);
+  const [constants, setConstants] = useState(true);
+  const [btcRecord, setBtcRecord] = useState(false);
   const dragSrcRef = useRef<number | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const current: SavedState = { cagnottes, years, nextId, dark, enableInterest, enableSavings };
+  const current: SavedState = { cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart };
   const currentRef = useRef(current);
   currentRef.current = current;
   const savedKeyRef = useRef(saveKey(DEFAULT_STATE)); // dernier état connu de la base
@@ -152,6 +159,9 @@ export default function Dashboard() {
       setDark(next.dark);
       setEnableInterest(next.enableInterest);
       setEnableSavings(next.enableSavings);
+      setConstants(next.constants);
+      setBtcRecord(next.btcRecord);
+      setActiveChart(next.activeChart);
       setLoaded(true);
       return true;
     } catch {
@@ -202,14 +212,13 @@ export default function Dashboard() {
   useEffect(() => {
     if (loaded) save();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cagnottes, years, nextId, dark, enableInterest, enableSavings, loaded]);
+  }, [cagnottes, years, nextId, dark, enableInterest, enableSavings, constants, btcRecord, activeChart, loaded]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
-  // Simulation « Bitcoin à son record » : elle ne change que l'affichage, jamais les données enregistrées
-  const [btcRecord, setBtcRecord] = useState(false);
+  // Simulation « Bitcoin à son record » : elle ne change que l'affichage, jamais les montants enregistrés
   const [recordBtc, setRecordBtc] = useState(RECORD_BTC);
   const simuler = (c: Cagnotte) => (btcRecord ? auRecordBtc(c, recordBtc) : c);
 
@@ -286,7 +295,6 @@ export default function Dashboard() {
     ? empreinte(edition.draft) !== empreinte(edition.original)
     : empreinte(edition.draft) !== empreinte(nouveauPlacement(edition.draft.id, edition.draft.type ?? "epargne")));
 
-  const [constants, setConstants] = useState(true);
   const unite = (n: number, m: number) => (constants ? enEurosConstants(n, m) : n);
 
   // Projections de chaque placement visible, dans les trois scénarios, jusqu'à la plus lointaine étape affichée
@@ -521,10 +529,10 @@ export default function Dashboard() {
             versements={enableSavings} onVersements={setEnableSavings}
             btc={gainBtc > 0 ? { actif: btcRecord, onChange: setBtcRecord, record: recordBtc, gain: gainBtc } : undefined}
           />
+        ) : syncMessage ? (
+          <div className="flex min-h-[640px] items-center justify-center rounded-[28px] bg-horizon text-horizon-soft">Données indisponibles</div>
         ) : (
-          <div className="flex min-h-[640px] items-center justify-center rounded-[28px] bg-horizon text-horizon-soft">
-            {syncMessage ? "Données indisponibles" : "Chargement de tes données…"}
-          </div>
+          <><ChargementHorizon /><ChargementPlacements /></>
         )}
 
         {loaded && (
@@ -640,7 +648,7 @@ export default function Dashboard() {
                   ))}
                 </div>
               </div>
-              <div className="mt-5 h-[340px]">
+              <GrapheTactile className="mt-5 h-[340px]">
                 <ResponsiveContainer width="100%" height="100%">
                   {activeChart === "projection" ? (
                     <BarChart data={chartData} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="25%" stackOffset="sign">
@@ -674,7 +682,7 @@ export default function Dashboard() {
                     </LineChart>
                   )}
                 </ResponsiveContainer>
-              </div>
+              </GrapheTactile>
             </section>
 
           </div>

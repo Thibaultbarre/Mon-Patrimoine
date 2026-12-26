@@ -2,6 +2,7 @@
 
 import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import * as SliderPrimitive from "@radix-ui/react-slider";
+import { GrapheTactile } from "@/components/graphe-tactile";
 import { Switch } from "@/components/ui/switch";
 
 export interface PointHorizon {
@@ -75,7 +76,7 @@ export function Horizon({
 
   return (
     <section aria-label="Mon patrimoine net, aujourd'hui et demain" className="overflow-hidden rounded-[28px] bg-horizon text-white">
-      <div className="grid gap-x-10 gap-y-8 px-6 pt-8 sm:grid-cols-2 sm:px-10 sm:pt-10">
+      <div className="fiche-entree grid gap-x-10 gap-y-8 px-6 pt-8 sm:grid-cols-2 sm:px-10 sm:pt-10">
         <div>
           <p className="text-base font-medium text-horizon-soft">{btc?.actif ? "Aujourd'hui, si le bitcoin était à son record" : "Aujourd'hui, net de dettes"}</p>
           <p className="chiffre mt-2">{fmtExact(points[0].probable)}</p>
@@ -108,7 +109,7 @@ export function Horizon({
         </div>
       </div>
 
-      <div className="horizon-reveal mt-6 h-[260px] sm:h-[320px]">
+      <GrapheTactile className="horizon-reveal mt-6 h-[260px] sm:h-[320px]">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 28, right: 0, left: 0, bottom: 0 }}>
             <XAxis
@@ -127,7 +128,7 @@ export function Horizon({
             <Line dataKey="probable" type="monotone" stroke="#F7C325" strokeWidth={3} dot={false} activeDot={{ r: 6, fill: "#F7C325", stroke: "#0C3247", strokeWidth: 2 }} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
-      </div>
+      </GrapheTactile>
 
       <div className="px-6 pb-8 pt-4 sm:px-10">
         <SliderPrimitive.Root

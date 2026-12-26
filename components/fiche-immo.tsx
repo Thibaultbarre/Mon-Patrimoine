@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { GrapheTactile } from "@/components/graphe-tactile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BarreAbandon, BoutonSupprimer, Champ, NumberInput, OptionalNumberInput, TauxField } from "@/components/champs";
@@ -131,7 +132,7 @@ export function FicheImmo({
             <p className="mt-2 whitespace-nowrap text-[2.75rem] font-semibold leading-none tracking-tight" aria-live="polite">{fmt(net)}</p>
             <p className="mt-3 text-sm text-horizon-soft">Valeur du bien moins ce que tu dois, avant impôts et frais de vente</p>
           </div>
-          <div className="mt-5 h-[220px]">
+          <GrapheTactile className="mt-5 h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={courbe} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
                 <XAxis
@@ -146,7 +147,7 @@ export function FicheImmo({
                 <Line dataKey="dette" type="monotone" stroke="#FFFFFF" strokeWidth={2} dot={false} isAnimationActive={false} />
               </ComposedChart>
             </ResponsiveContainer>
-          </div>
+          </GrapheTactile>
           <div className="flex flex-wrap gap-x-5 gap-y-1 px-6 pt-3 text-sm sm:px-8">
             {[["#F7C325", "Valeur"], ["#FFFFFF", "Dette"], ["#28657A", "À moi"]].map(([c, nom]) => (
               <span key={nom} className="inline-flex items-center gap-2"><span className="h-2.5 w-4 rounded-sm" style={{ background: c }} />{nom}</span>

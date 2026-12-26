@@ -11,12 +11,12 @@ import { ColorDot } from "@/components/champs";
 import { FicheImmo } from "@/components/fiche-immo";
 import { Horizon, fmtArrondi, type PointHorizon } from "@/components/horizon";
 import { DUREE_PANNEAU, PanneauLateral, PanneauPlacement } from "@/components/panneau-placement";
-import { fetchCryptoPrices } from "@/lib/cryptos";
+import { RECORD_BTC, fetchCryptoPrices } from "@/lib/cryptos";
 import { appliquerCours, fetchCours, totalTitres } from "@/lib/etf";
 import { MONTHS_FR, fmt, fmtShort, fmtTaux } from "@/lib/format";
 import { currentYM, shiftYM } from "@/lib/immobilier";
 import {
-  type Cagnotte, type TypePlacement, LIVRET_A, empreinte, finaliser,
+  type Cagnotte, type TypePlacement, LIVRET_A, auRecordBtc, empreinte, finaliser,
   getCurrentMensuel, getCurrentValeur, nouveauPlacement, projectCagnotte, totalCrypto,
 } from "@/lib/placements";
 import { enEurosConstants, estBloque, type Scenario } from "@/lib/scenarios";
@@ -208,6 +208,11 @@ export default function Dashboard() {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  // Simulation « Bitcoin à son record » : elle ne change que l'affichage, jamais les données enregistrées
+  const [btcRecord, setBtcRecord] = useState(false);
+  const [recordBtc, setRecordBtc] = useState(RECORD_BTC);
+  const simuler = (c: Cagnotte) => (btcRecord ? auRecordBtc(c, recordBtc) : c);
+
   // Auto-refresh crypto prices: once data is loaded, then every 60s
   const cagnottesRef = useRef(cagnottes);
   useEffect(() => { cagnottesRef.current = cagnottes; }, [cagnottes]);
@@ -220,6 +225,7 @@ export default function Dashboard() {
       const allIds = [...new Set(cryptos.flatMap((c) => c.holdings!.map((h) => h.id)))];
       try {
         const data = await fetchCryptoPrices(allIds);
+        if (data.bitcoin?.ath) setRecordBtc(data.bitcoin.ath);
         const actualiser = (c: Cagnotte): Cagnotte => {
           if (c.type !== "crypto" || !c.holdings?.length) return c;
           const holdings = c.holdings.map((h) => ({
@@ -266,12 +272,15 @@ export default function Dashboard() {
   const currentMonth = new Date().getMonth(); // 0-indexed
 
   // Ce que montre la page : les placements enregistrés, avec le brouillon à la place de sa version d'origine
-  const affichees = useMemo(() => {
+  const reelles = useMemo(() => {
     if (!edition) return cagnottes;
     return edition.original
       ? cagnottes.map((c) => (c.id === edition.draft.id ? edition.draft : c))
       : [...cagnottes, edition.draft];
   }, [cagnottes, edition]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const affichees = useMemo(() => reelles.map(simuler), [reelles, btcRecord, recordBtc]);
+  const gainBtc = reelles.reduce((s, c) => s + (c.visible !== false ? auRecordBtc(c, recordBtc).montant - c.montant : 0), 0);
   const visibleCagnottes = affichees.filter((c) => c.visible !== false);
   const modifie = !!edition && (edition.original
     ? empreinte(edition.draft) !== empreinte(edition.original)
@@ -299,10 +308,10 @@ export default function Dashboard() {
   // Projection sans le brouillon, pour montrer l'effet des modifications
   const avant = useMemo(() => {
     if (!edition || !modifie || edition.draft.visible === false) return null;
-    const p = (c: Cagnotte | null) => (c ? projectCagnotte(c, horizonMax, opts) : null);
+    const p = (c: Cagnotte | null) => (c ? projectCagnotte(simuler(c), horizonMax, opts) : null);
     return { original: p(edition.original), draft: p(edition.draft)! };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edition, modifie, horizonMax, enableInterest, enableSavings]);
+  }, [edition, modifie, horizonMax, enableInterest, enableSavings, btcRecord, recordBtc]);
   function pointA(m: number): PointHorizon {
     return {
       mois: m, label: monthLabel(m, currentYear, currentMonth),
@@ -461,7 +470,7 @@ export default function Dashboard() {
     onEnregistrer: enregistrerBrouillon,
     onSupprimer: edition.original && cagnottes.length > 1 ? supprimerBrouillon : undefined,
   };
-  const courbeDe = (c: Cagnotte, scenario: Scenario) => projectCagnotte(c, years, { ...opts, scenario }).map(unite);
+  const courbeDe = (c: Cagnotte, scenario: Scenario) => projectCagnotte(simuler(c), years, { ...opts, scenario }).map(unite);
   const masques = affichees.filter((c) => c.visible === false);
 
   const segment = (actif: boolean) =>
@@ -510,6 +519,7 @@ export default function Dashboard() {
             constants={constants} onConstants={setConstants}
             interets={enableInterest} onInterets={setEnableInterest}
             versements={enableSavings} onVersements={setEnableSavings}
+            btc={gainBtc > 0 ? { actif: btcRecord, onChange: setBtcRecord, record: recordBtc, gain: gainBtc } : undefined}
           />
         ) : (
           <div className="flex min-h-[640px] items-center justify-center rounded-[28px] bg-horizon text-horizon-soft">

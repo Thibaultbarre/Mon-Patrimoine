@@ -16,12 +16,15 @@ export const POPULAR_CRYPTOS = [
   { id: "connect-token-wct", name: "WalletConnect", symbol: "WCT", image: "/wct.png" },
 ];
 
-export async function fetchCryptoPrices(ids: string[]): Promise<Record<string, { price: number; image?: string }>> {
+// Record du bitcoin en euros (6 octobre 2025). CoinGecko le met à jour s'il est battu.
+export const RECORD_BTC = 107_662;
+
+export async function fetchCryptoPrices(ids: string[]): Promise<Record<string, { price: number; image?: string; ath?: number }>> {
   if (!ids.length) return {};
   const res = await fetch(
     `https://api.coingecko.com/api/v3/coins/markets?ids=${ids.join(",")}&vs_currency=eur`
   );
   const data = await res.json();
   const arr = Array.isArray(data) ? data : [];
-  return Object.fromEntries(arr.map((c: any) => [c.id, { price: c.current_price ?? 0, image: c.image }]));
+  return Object.fromEntries(arr.map((c: any) => [c.id, { price: c.current_price ?? 0, image: c.image, ath: c.ath }]));
 }

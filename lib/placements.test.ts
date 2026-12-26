@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  type Cagnotte, LIVRET_A, TAUX_PRESETS, ajouterChangement, empreinte, finaliser,
+  type Cagnotte, LIVRET_A, TAUX_PRESETS, ajouterChangement, auRecordBtc, empreinte, finaliser,
   listeChangements, livretAPerime, modifierChangement, nouveauPlacement, projectCagnotte,
   retirerChangement,
 } from "./placements.ts";
@@ -56,4 +56,15 @@ test("un nouveau placement sans nom en reçoit un, et un bien reçoit sa mensual
   assert.equal(finaliser(nouveauPlacement(1, "epargne")).name, "Nouveau placement");
   const bien = finaliser({ ...nouveauPlacement(2, "immobilier"), prixBien: 200000, tauxPret: 3 });
   assert.equal(Math.round(bien.mensuel), 1109);
+});
+
+test("bitcoin à son record : seul le bitcoin change, et l'original reste intact", () => {
+  const h = (id: string, quantity: number, price?: number) => ({ id, name: id, symbol: id, quantity, price });
+  const c: Cagnotte = { ...base, type: "crypto", montant: 700, holdings: [h("bitcoin", 0.5, 1000), h("solana", 2, 100)] };
+  assert.equal(auRecordBtc(c, 3000).montant, 1700);
+  assert.equal(c.montant, 700);
+  assert.equal(auRecordBtc(c, 900), c);     // record déjà dépassé
+  assert.equal(auRecordBtc(base, 3000), base);
+  const sansCours = { ...c, holdings: [h("bitcoin", 0.5)] };
+  assert.equal(auRecordBtc(sansCours, 3000), sansCours);
 });

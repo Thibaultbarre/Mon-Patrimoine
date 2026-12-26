@@ -48,7 +48,7 @@ function Infobulle({ active, payload }: any) {
 
 export function Horizon({
   points, disponible, bloque, masques, years, maxYears, onYears, anneeDepart,
-  constants, onConstants, interets, onInterets, versements, onVersements,
+  constants, onConstants, interets, onInterets, versements, onVersements, btc,
 }: {
   points: PointHorizon[];
   disponible: number;
@@ -64,6 +64,7 @@ export function Horizon({
   onInterets: (v: boolean) => void;
   versements: boolean;
   onVersements: (v: boolean) => void;
+  btc?: { actif: boolean; onChange: (v: boolean) => void; record: number; gain: number }; // absent sans bitcoin sous son record
 }) {
   const fin = points[points.length - 1];
   const anneeFin = anneeDepart + years;
@@ -76,8 +77,13 @@ export function Horizon({
     <section aria-label="Mon patrimoine net, aujourd'hui et demain" className="overflow-hidden rounded-[28px] bg-horizon text-white">
       <div className="grid gap-x-10 gap-y-8 px-6 pt-8 sm:grid-cols-2 sm:px-10 sm:pt-10">
         <div>
-          <p className="text-base font-medium text-horizon-soft">Aujourd&apos;hui, net de dettes</p>
+          <p className="text-base font-medium text-horizon-soft">{btc?.actif ? "Aujourd'hui, si le bitcoin était à son record" : "Aujourd'hui, net de dettes"}</p>
           <p className="chiffre mt-2">{fmtExact(points[0].probable)}</p>
+          {btc?.actif && (
+            <p className="mt-3 text-sm font-medium text-[#F7C325]" role="status">
+              Simulation : bitcoin à {fmtExact(btc.record)}, soit +{fmtExact(btc.gain)} par rapport à aujourd&apos;hui
+            </p>
+          )}
           <p className="mt-3 text-sm text-horizon-soft">
             <span className="font-semibold text-white">{fmtExact(disponible)}</span> disponibles,{" "}
             <span className="font-semibold text-white">{fmtExact(bloque)}</span> bloqués
@@ -149,7 +155,7 @@ export function Horizon({
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-x-8 gap-y-4 text-sm">
-          {([["Tenir compte de l'inflation", constants, onConstants], ["Intérêts composés", interets, onInterets], ["Épargne mensuelle", versements, onVersements]] as const).map(([nom, v, on]) => (
+          {([["Tenir compte de l'inflation", constants, onConstants], ["Intérêts composés", interets, onInterets], ["Épargne mensuelle", versements, onVersements], ...(btc ? [["Bitcoin à son record", btc.actif, btc.onChange] as const] : [])] as const).map(([nom, v, on]) => (
             <div key={nom} className="flex items-center gap-2.5">
               <Switch
                 checked={v} onChange={on} aria-label={nom}

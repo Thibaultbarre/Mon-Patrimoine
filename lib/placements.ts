@@ -112,6 +112,13 @@ export function totalCrypto(holdings: CryptoHolding[]): number {
   return holdings.reduce((s, h) => s + h.quantity * (h.price ?? 0), 0);
 }
 
+// Simulation : le même placement si le bitcoin était à `record`. Les autres cryptos gardent leur cours.
+export function auRecordBtc(c: Cagnotte, record: number): Cagnotte {
+  if (!c.holdings?.some((h) => h.id === "bitcoin" && h.price && h.price < record)) return c;
+  const holdings = c.holdings.map((h) => (h.id === "bitcoin" && h.price ? { ...h, price: Math.max(h.price, record) } : h));
+  return { ...c, holdings, montant: totalCrypto(holdings) };
+}
+
 function versementEn(c: Pick<Cagnotte, "mensuel" | "mensuelSchedule">, ym: string): number {
   let result = c.mensuel;
   for (const s of [...(c.mensuelSchedule ?? [])].sort((a, b) => a.date.localeCompare(b.date))) {

@@ -18,9 +18,9 @@ test("projection sans épargne mensuelle : seuls les apports ponctuels restent",
   assert.deepEqual(projectCagnotte(c, 1, { noSavings: true }, "2026-12").slice(0, 3), [1000, 1050, 1050]);
 });
 
-test("les intérêts sont ajoutés chaque mois", () => {
+test("un taux annuel de 12 % donne bien +12 % au bout d’un an", () => {
   const pts = projectCagnotte({ ...base, mensuel: 0, taux: 12 }, 1, {}, "2026-12");
-  assert.ok(Math.abs(pts[12] - 1000 * 1.01 ** 12) < 1e-6);
+  assert.ok(Math.abs(pts[12] - 1120) < 1e-6);
 });
 
 test("changements : une seule liste triée, modifiable sans toucher aux autres", () => {

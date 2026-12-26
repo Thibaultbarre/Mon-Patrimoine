@@ -144,12 +144,14 @@ export function projectCagnotte(
   const ponctuels = new Map<string, number>();
   for (const a of c.apports ?? []) ponctuels.set(a.date, (ponctuels.get(a.date) ?? 0) + a.montant);
 
+  // Taux mensuel équivalent : 10 % par an donne bien +10 % au bout de 12 mois, pas 10,5 %
+  const croissance = Math.pow(1 + taux / 100, 1 / 12);
   let val = c.montant;
   const pts = [val];
   for (let m = 1; m <= years * 12; m++) {
     const ym = changements || ponctuels.size ? shiftYM(now, m) : "";
     const verse = changements ? versementEn(plan, ym) : plan.mensuel;
-    val = val * (1 + taux / 1200) + verse + (ponctuels.get(ym) ?? 0);
+    val = val * croissance + verse + (ponctuels.get(ym) ?? 0);
     pts.push(val);
   }
   return pts;

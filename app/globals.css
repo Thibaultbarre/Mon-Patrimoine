@@ -127,6 +127,12 @@
   @keyframes attente-souffle { 50% { opacity: 0.24; } }
   @keyframes attente-souffle-ligne { 50% { opacity: 0.5; } }
 
+  /* Page de connexion : tout le graphique sert de curseur. Le bouton d'un pixel garde le doigt et la courbe alignés. */
+  .essai-temps { -webkit-appearance: none; appearance: none; background: transparent; opacity: 0; touch-action: pan-y; }
+  .essai-temps::-webkit-slider-runnable-track { height: 100%; }
+  .essai-temps::-webkit-slider-thumb { -webkit-appearance: none; width: 1px; height: 100%; }
+  .essai-temps::-moz-range-thumb { width: 1px; height: 100%; border: 0; }
+
   /* Le panneau glisse par-dessus la page, qui ne bouge pas */
   .panneau {
     animation: panneau-entree 0.32s cubic-bezier(0.22, 1, 0.36, 1);

@@ -1,9 +1,15 @@
+import type { Metadata } from "next";
 import { SignIn } from "@clerk/nextjs";
+import { Accueil } from "@/components/accueil";
 
-export default function SignInPage() {
+export const metadata: Metadata = { title: "Connexion | Mon Patrimoine" };
+
+// /sign-in montre notre page. Les étapes suivantes (retour de Google, vérification) restent gérées par Clerk.
+export default async function SignInPage({ params }: { params: Promise<{ "sign-in"?: string[] }> }) {
+  if (!(await params)["sign-in"]?.length) return <Accueil />;
   return (
-    <div className="flex min-h-screen items-center justify-center">
+    <main className="flex min-h-dvh items-center justify-center bg-horizon px-4">
       <SignIn />
-    </div>
+    </main>
   );
 }
